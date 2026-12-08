@@ -20,6 +20,13 @@ struct MessageText: View {
 	@State private var pendingContact: PendingContact?
 	@State private var isShowingDeleteConfirmation = false
 	@State private var isShowingTranslationPresentation = false
+	/// A web link waiting on "Open": the text of a link can say anything, so its real host is shown first.
+	@State private var pendingWebLink: PendingWebLink?
+
+	private struct PendingWebLink {
+		let url: URL
+		let host: String
+	}
 
 	var body: some View {
 		messageContent
@@ -47,6 +54,19 @@ struct MessageText: View {
 					deleteMessage()
 				}
 				Button("Cancel", role: .cancel) {}
+			}
+			.confirmationDialog(
+				"Open this link?",
+				isPresented: Binding(get: { pendingWebLink != nil }, set: { if !$0 { pendingWebLink = nil } }),
+				titleVisibility: .visible,
+				presenting: pendingWebLink
+			) { link in
+				Button("Open") {
+					UIApplication.shared.open(link.url)
+				}
+				Button("Cancel", role: .cancel) {}
+			} message: { link in
+				Text("This link goes to \(link.host).")
 			}
 	}
 
@@ -95,7 +115,13 @@ struct MessageText: View {
 
 	private func colorLinks(in source: AttributedString) -> AttributedString {
 		var result = source
-		for run in result.runs where run.link != nil {
+		for run in result.runs {
+			guard let link = run.link else { continue }
+			// Pangea: a link a tap won't open is plain text, so it doesn't look like a dead link.
+			guard MessageLinkPolicy.opens(link) else {
+				result[run.range].link = nil
+				continue
+			}
 			result[run.range].foregroundColor = linkColor
 			if isCurrentUser {
 				// Same colour as the text around it, so underlined to read as a link.
@@ -234,15 +260,11 @@ struct MessageText: View {
 	private func handleURL(_ url: URL) -> OpenURLAction.Result {
 		saveChannelLink = nil
 		// Pangea: mentions and group invites open right here instead of going out to the system and back.
-		if PangeaInbox.shared.handle(url: url) {
+		if PangeaInbox.shared.handle(url: url, fromMessage: true) {
 			return .handled
 		}
 		// Handle meshtastic:/// deep links — node navigation from @mention taps
-		if url.scheme == "meshtastic",
-		   let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-		   components.path == "/nodes",
-		   let nodeNumStr = components.queryItems?.first(where: { $0.name == "nodenum" })?.value,
-		   let nodeNum = Int64(nodeNumStr) {
+		if let nodeNum = MessageLinkPolicy.mentionedNode(in: url) {
 			router.navigateToNodeDetail(nodeNum: nodeNum)
 			return .handled
 		}
@@ -265,7 +287,19 @@ struct MessageText: View {
 				return .discarded
 			}
 		}
-		return .systemAction // Open other URLs in browser
+		// Pangea: anything else came from whoever sent the message. Web links open only after the
+		// user sees where they really go; phone numbers and e-mail addresses go to apps that ask
+		// first; other apps' schemes aren't opened at all.
+		switch MessageLinkPolicy.action(for: url) {
+		case .confirmWeb(let host, let opened):
+			pendingWebLink = PendingWebLink(url: opened, host: host)
+			return .handled
+		case .call, .mail:
+			return .systemAction
+		case .refuse:
+			Logger.services.info("Not opening a message link with scheme \(url.scheme ?? "none", privacy: .public)")
+			return .discarded
+		}
 	}
 
 	private func deleteMessage() {

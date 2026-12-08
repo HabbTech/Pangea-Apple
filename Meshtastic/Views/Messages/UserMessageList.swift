@@ -199,7 +199,7 @@ struct UserMessageList: View {
 
 	private func fetchReplies(for visibleMessages: [MessageEntity]) throws -> [Int64: MessageEntity] {
 		var result = Dictionary(uniqueKeysWithValues: visibleMessages.map { ($0.messageId, $0) })
-		let missingReplyIDs = Array(Set(visibleMessages.map(\.replyID).filter { $0 > 0 && result[$0] == nil }))
+		let missingReplyIDs = Array(Set(visibleMessages.map(\.replyID).filter { $0 != 0 && result[$0] == nil }))
 		guard !missingReplyIDs.isEmpty else {
 			return result
 		}

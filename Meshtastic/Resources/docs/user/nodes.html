@@ -304,9 +304,9 @@ Key</strong> in place of the public key row for those nodes, and they are left o
 <h3>Air Quality</h3>
 <p>Nodes with a particulate-matter sensor — reporting the firmware's Air Quality telemetry — show an <strong>Air Quality</strong> section with the latest PM2.5, PM1.0, and PM10 readings in µg/m³.</p>
 <p>An <strong>Air Quality Metrics Log</strong> entry appears under the node's logs, with a seven-day chart and table of the particulate-matter readings (configurable columns), a <strong>Clear</strong> action to delete stored readings, and <strong>CSV export</strong>.</p>
-<h3>Signed Node</h3>
-<p>If a node signs its broadcast packets, a green shield (🛡️) <strong>Signed node</strong> row appears in the detail view, marked <strong>Verified automatically</strong>. This means the radio has cryptographically verified an XEdDSA signature from this node (firmware 2.8 or later). Because a node's identity broadcast is itself signed, its name and identity are verified by extension.</p>
-<p>This is <em>automatic</em> trust observed from the radio — distinct from manually verifying a contact's public key out-of-band, which is a separate, user-asserted action. The row only ever affirms the good state; nodes that don't sign simply show no shield, which is not a warning.</p>
+<h3>Signed Messages</h3>
+<p>If a node signs its broadcast packets, a green shield (🛡️) <strong>Signed messages</strong> row appears in the detail view. This means the radio has cryptographically verified an XEdDSA signature from this node's key on its packets (firmware 2.8 or later). It does not vouch for the node's name: names can arrive unsigned, and others nearby can still change the name you see.</p>
+<p>The radio sets this on its own when it checks a signature. It is separate from verifying a contact in person, which you do yourself. The row only ever affirms the good state; nodes that don't sign simply show no shield, which is not a warning.</p>
 <h3>Hardware Info</h3>
 <p>The hardware section shows information about the physical device running the node. The section title reflects the device's support status:</p>
 <table>

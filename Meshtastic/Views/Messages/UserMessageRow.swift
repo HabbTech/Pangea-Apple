@@ -50,7 +50,17 @@ struct UserMessageRow: View {
 		}
 		parts.append(time)
 		parts.append(contentsOf: message.activeStatusBadges(destination: .user(user), isCurrentUser: isCurrentUser).map(\.label))
+		// Pangea: said with the sender's name, not as a separate element after it.
+		if !isCurrentUser && message.unconfirmedSender {
+			parts.append(String(localized: "Not confirmed — sent without encryption"))
+		}
 		return parts.joined(separator: ", ")
+	}
+
+	/// Pangea: a reaction that came without encryption from someone whose key we hold can't be
+	/// shown as theirs, and a chip has no room to say so, so it's left off.
+	static func shownTapbacks(_ tapbacks: [MessageEntity]) -> [MessageEntity] {
+		tapbacks.filter { !$0.unconfirmedSender }
 	}
 
 	init(
@@ -110,7 +120,7 @@ struct UserMessageRow: View {
 			// Pangea: only when the quoted message is here. It's often one this device never
 			// heard (out of range, or sent before Pangea was installed), and then the reply
 			// shows as a plain message.
-			if message.replyID > 0, let quoted = replyMessage {
+			if message.replyID != 0, let quoted = replyMessage {
 				HStack {
 					Spacer(minLength: isCurrentUser ? 50 : 0)
 					
@@ -196,8 +206,21 @@ struct UserMessageRow: View {
 						}
 					}
 					
-					TapbackResponses(tapbacks: tapbacks)
-					
+					// Pangea: their radio would have encrypted this, so who sent it can't be confirmed.
+					if !isCurrentUser && message.unconfirmedSender {
+						HStack(spacing: 4) {
+							Image(systemName: "exclamationmark.triangle.fill")
+								.foregroundStyle(.orange)
+							Text("Not confirmed — sent without encryption")
+								.foregroundStyle(.secondary)
+						}
+						.font(.caption2)
+						// Read as part of the message label above.
+						.accessibilityHidden(true)
+					}
+
+					TapbackResponses(tapbacks: Self.shownTapbacks(tapbacks))
+
 					// ACK Error
 					HStack {
 						if let deliveryStatus {

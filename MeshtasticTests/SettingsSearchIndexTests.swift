@@ -329,10 +329,14 @@ struct SettingsSearchCatalogueTests {
 	@Test("Developers screens are hidden on a build that does not show them")
 	func developerScreensAreBuildGated() throws {
 		let developerScreens: Set<SettingsNavigationState> = [
-			.backupManagement, .coreDataBrowser, .deviceLinks, .appFiles, .tools
+			.coreDataBrowser, .deviceLinks, .appFiles, .tools
 		]
 		for entry in SettingsSearchCatalogue.entries where developerScreens.contains(entry.destination) {
 			#expect(entry.requiresDeveloperBuild, "\(entry.id) is in the Developers section")
+		}
+		// Backup Management is in Backup & Restore on every build, so search offers it there.
+		for entry in SettingsSearchCatalogue.entries where entry.destination == .backupManagement {
+			#expect(!entry.requiresDeveloperBuild && entry.listSection == .backupRestore, "\(entry.id)")
 		}
 
 		// App Store builds do not render the Developers section at all, so a result

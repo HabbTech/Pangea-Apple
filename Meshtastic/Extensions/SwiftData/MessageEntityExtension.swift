@@ -224,7 +224,7 @@ extension MessageEntity {
 			case .encrypted:
 				return String(localized: "Encrypted message", comment: "VoiceOver label for the PKI-encrypted direct message badge")
 			case .verified:
-				return String(localized: "Verified sender", comment: "VoiceOver label for the signed and verified broadcast badge")
+				return String(localized: "Signed message", comment: "VoiceOver label for the signing shield on a broadcast message; it does not vouch for the sender's name")
 			case .storeForward:
 				return String(localized: "Store and forward message", comment: "VoiceOver label for the store-and-forward badge")
 			case .detectionSensor:

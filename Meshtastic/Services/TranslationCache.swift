@@ -96,6 +96,29 @@ actor TranslationCache {
 		}
 	}
 
+	/// Earlier versions also downloaded translated pages from upstream Meshtastic's translations
+	/// repo into this cache. Those are another app's docs, and nothing tells them apart from pages
+	/// translated on the device, so the whole cache is removed once; pages are translated again
+	/// as they're opened. Called before the docs read the cache.
+	nonisolated static func removeDownloadedTranslationsOnce(
+		root: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+			.appendingPathComponent("TranslatedDocs", isDirectory: true),
+		defaults: UserDefaults = .standard
+	) {
+		let doneKey = "removedDownloadedDocTranslations"
+		guard !defaults.bool(forKey: doneKey) else { return }
+		if let root, FileManager.default.fileExists(atPath: root.path) {
+			do {
+				try FileManager.default.removeItem(at: root)
+			} catch {
+				// Tried again next time.
+				Logger.docs.error("TranslationCache: Failed to remove downloaded translations: \(error.localizedDescription, privacy: .public)")
+				return
+			}
+		}
+		defaults.set(true, forKey: doneKey)
+	}
+
 	private func loadManifest() {
 		guard fileManager.fileExists(atPath: manifestURL.path) else {
 			manifest = TranslationCacheManifest(entries: [])

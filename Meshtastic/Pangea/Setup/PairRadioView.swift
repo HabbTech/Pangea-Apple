@@ -19,13 +19,12 @@ struct PairRadioView: View {
 	var onPaired: () -> Void
 
 	@State private var selectedDevice: Device?
-	@State private var pendingSwitch: Device?
 	@State private var didFinish = false
 	/// Why the last pick didn't get as far as connecting.
 	@State private var pickError: String?
-	/// A pick is under way: disconnecting, waiting for the radio, clearing the old radio's
-	/// chats, or connecting. `lastConnectionError` until then is the old radio's, cleared only
-	/// once the connect starts, so it mustn't bring the list (and a second pick) back meanwhile.
+	/// A pick is under way: disconnecting, waiting for the radio, or connecting.
+	/// `lastConnectionError` until then is the old radio's, cleared only once the connect
+	/// starts, so it mustn't bring the list (and a second pick) back meanwhile.
 	@State private var isPicking = false
 
 	/// The radio already in use, shown above the list when opened from Settings.
@@ -91,18 +90,6 @@ struct PairRadioView: View {
 				finish()
 			}
 		}
-		.confirmationDialog(
-			"Switch to this radio?",
-			isPresented: Binding(get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } }),
-			titleVisibility: .visible,
-			presenting: pendingSwitch
-		) { device in
-			Button("Switch Radio", role: .destructive) {
-				Task { await switchAndConnect(to: device) }
-			}
-		} message: { _ in
-			Text("Messages saved from your current radio will be removed from this phone.")
-		}
 	}
 
 	// MARK: Sections
@@ -144,7 +131,7 @@ struct PairRadioView: View {
 					.buttonStyle(.plain)
 				}
 			}
-			Text("The first time, your phone may ask for a pairing code: enter the number shown on your radio's screen, or 123456 if it doesn't have one. After that it won't ask again.")
+			Text("The first time, your phone may ask for a pairing code: enter the number shown on your radio's screen, or 123456 if it doesn't have one. Your phone remembers it, so reconnecting won't ask.")
 				.font(.footnote)
 				.foregroundStyle(.secondary)
 				.multilineTextAlignment(.center)
@@ -157,7 +144,7 @@ struct PairRadioView: View {
 			Label("Connected to \(RadioAutoConfig.pangeaSerial(device) ?? device.name)", systemImage: "checkmark.circle.fill")
 				.font(.headline)
 				.foregroundStyle(.green)
-			Text("To switch, pick another radio below. Radios that are turned on and nearby show up here.")
+			Text("To switch, pick another radio below. Radios that are turned on and nearby show up here. This radio's chats stay saved on this phone and come back when you pair it again.")
 				.font(.subheadline)
 				.foregroundStyle(.secondary)
 		}
@@ -248,6 +235,11 @@ struct PairRadioView: View {
 	}
 
 	private func friendlyMessage(for error: Error) -> String {
+		// Pangea didn't take this radio because the other radio's chats couldn't be saved first:
+		// the message says why, in plain words, and what to do.
+		if AccessoryManager.isRefusal(error) {
+			return error.localizedDescription
+		}
 		let text = error.localizedDescription
 		if text.localizedCaseInsensitiveContains("firmware") {
 			return String(localized: "Your radio's software is too old for Pangea. Update it from Settings → Firmware Updates after turning on Expert Mode, or contact us for help.")
@@ -264,46 +256,40 @@ struct PairRadioView: View {
 
 	// MARK: Actions
 
+	/// Connects to the radio picked. Nothing about the current radio changes (its preference, its
+	/// chats) until it has let go and the new one has been heard again, and nothing is cleared
+	/// here at all: whether this is the same radio over another link or a different one is only
+	/// known once it has said who it is. The store's own radio then keeps the store; a different
+	/// radio has the current radio's chats saved first, then the store cleared and its own saved
+	/// chats brought back (see `AccessoryManager.defensiveResetIfForeignDatabase`).
 	private func select(_ device: Device) {
 		guard !isPicking else { return }
-		let preferred = UserDefaults.preferredPeripheralId
-		if !preferred.isEmpty && preferred != device.id.uuidString {
-			pendingSwitch = device
-			return
-		}
 		selectedDevice = device
 		pickError = nil
 		isPicking = true
 		Task {
 			defer { isPicking = false }
 			guard let found = await readyToConnect(device) else { return }
+			let preferred = UserDefaults.preferredPeripheralId
+			if !preferred.isEmpty && preferred != found.id.uuidString {
+				// The pick is the new preferred radio, so a failed first try comes back to it. The
+				// number is learned on connect.
+				UserDefaults.preferredPeripheralId = found.id.uuidString
+				UserDefaults.preferredPeripheralNum = 0
+				// As in upstream's node switch: auto-connect would otherwise race this connect for
+				// the new preferred radio. This connect is the only one.
+				accessoryManager.isSwitchingDevices = true
+				defer {
+					accessoryManager.isSwitchingDevices = false
+					if !accessoryManager.isConnected {
+						accessoryManager.startDiscovery()
+					}
+				}
+				try? await accessoryManager.connect(to: found)
+				return
+			}
 			try? await accessoryManager.connect(to: found)
 		}
-	}
-
-	/// Nothing about the current radio changes (its preference, its chats) until it has
-	/// let go and the new one has been heard again.
-	private func switchAndConnect(to device: Device) async {
-		guard !isPicking else { return }
-		selectedDevice = device
-		pickError = nil
-		isPicking = true
-		defer { isPicking = false }
-		guard let found = await readyToConnect(device) else { return }
-		UserDefaults.preferredPeripheralId = found.id.uuidString
-		UserDefaults.preferredPeripheralNum = 0
-		// As in upstream's node switch: auto-connect would otherwise find the new preferred
-		// radio while the old one's chats are still being cleared, and its node download would
-		// land in a half-cleared store. This connect is the only one.
-		accessoryManager.isSwitchingDevices = true
-		defer {
-			accessoryManager.isSwitchingDevices = false
-			if !accessoryManager.isConnected {
-				accessoryManager.startDiscovery()
-			}
-		}
-		await RadioPairing.clearRadioData()
-		try? await accessoryManager.connect(to: found)
 	}
 
 	/// Disconnects whatever is connected and waits for the picked radio to show up in

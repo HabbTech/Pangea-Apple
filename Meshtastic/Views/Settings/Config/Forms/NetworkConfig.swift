@@ -14,7 +14,7 @@ extension Config.NetworkConfig: ConfigFormMessage {
 		self.init()
 		wifiEnabled = entity.wifiEnabled
 		wifiSsid = entity.wifiSsid ?? ""
-		wifiPsk = entity.wifiPsk ?? ""
+		wifiPsk = entity.radioWifiPassword() ?? ""
 		ethEnabled = entity.ethEnabled
 		addressMode = AddressMode(rawValue: Int(entity.addressMode)) ?? .dhcp
 		ntpServer = entity.ntpServer ?? ""
@@ -45,6 +45,13 @@ struct NetworkConfig: View {
 			&& IPv4Address.isRequiredFieldValid(IPv4Address.toString(ipv4.gateway))
 			&& IPv4Address.isRequiredFieldValid(IPv4Address.toString(ipv4.subnet))
 			&& IPv4Address.isFieldValid(IPv4Address.toString(ipv4.dns))
+	}
+
+	/// Saving would send the radio an empty Wi-Fi password in place of the one it has: the
+	/// field is empty because this phone has no copy (see `RadioSecretStore.isMissing`), after a
+	/// restore onto a new phone say. The radio sends it again when it next connects.
+	static func dropsWifiPassword(_ config: Config.NetworkConfig, node: NodeInfoEntity?, secrets: RadioSecretStore = .shared) -> Bool {
+		config.wifiPsk.isEmpty && node?.networkConfig?.isMissingRadioWifiPassword(secrets) == true
 	}
 
 	static func overlay() -> ConfigFormOverlay<Config.NetworkConfig> {
@@ -102,7 +109,7 @@ struct NetworkConfig: View {
 	var body: some View {
 		MetadataConfigForm(
 			node: node, title: "Network", overlay: Self.overlay(),
-			canSave: Self.canSave,
+			canSave: { Self.canSave($0) && !Self.dropsWifiPassword($0, node: node) },
 			request: accessoryManager.requestNetworkConfig,
 			save: { config, from, to in
 				var config = config
@@ -110,6 +117,14 @@ struct NetworkConfig: View {
 				// switch to Static to come up with an address nobody chose.
 				if config.addressMode != .static { config.ipv4Config = Config.NetworkConfig.IpV4Config() }
 				_ = try await accessoryManager.saveNetworkConfig(config: config, fromUser: from, toUser: to)
+			},
+			leading: { config in
+				if Self.dropsWifiPassword(config.wrappedValue, node: node) {
+					Label("Network settings can't be saved without the Wi-Fi password. Reconnect to the radio to load it, or enter it again.",
+						  systemImage: "exclamationmark.triangle.fill")
+						.font(.caption)
+						.foregroundStyle(.orange)
+				}
 			})
 		.navigationTitle("Network Config")
 	}

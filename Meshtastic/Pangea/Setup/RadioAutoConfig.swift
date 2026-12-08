@@ -123,11 +123,15 @@ enum RadioAutoConfig {
 	// MARK: Pairing code
 
 	/// Whether a radio paired with these Bluetooth settings should be switched to pairing
-	/// without a code. Only once its settings are known, so nothing else is guessed;
-	/// Expert Mode leaves the pairing mode to the user.
+	/// without a code. Firmware gives a radio with a screen a random code shown on it, and one
+	/// without a screen a fixed code, so a radio's own mode tells which it is without a list of
+	/// models. A fixed code is turned off whatever it is: the radio can't show it, and one
+	/// that's been changed and forgotten would lock the owner out. A shown code stays. Only once
+	/// its settings are known, so nothing else is guessed; Expert Mode leaves the pairing mode
+	/// to the user.
 	static func needsCodeTurnedOff(mode: Int32?, expertMode: Bool) -> Bool {
 		guard let mode, !expertMode else { return false }
-		return mode != Int32(Config.BluetoothConfig.PairingMode.noPin.rawValue)
+		return mode == Int32(Config.BluetoothConfig.PairingMode.fixedPin.rawValue)
 	}
 
 	/// How many times each radio has been sent the change, by node number. The radio restarts
@@ -163,8 +167,8 @@ enum RadioAutoConfig {
 	}
 
 	/// The phone has to enter a code the first time it pairs, which a radio without a screen
-	/// can't show. Once paired, the radio is set to pair without one, so reconnecting, pairing
-	/// again after Forget, or pairing another phone never asks. The radio restarts to apply it
+	/// can't show, so it uses a fixed one. Once paired, that radio is set to pair without one, so
+	/// reconnecting, pairing again after Forget, or pairing another phone never asks. The radio restarts to apply it
 	/// and the app reconnects on its own. Sent at most `maxPairingCodeAttempts` times per radio,
 	/// ever: the setting saved here reads as no code until the radio reports again, so seeing
 	/// no code isn't proof the radio took it.
@@ -236,7 +240,8 @@ enum RadioAutoConfig {
 		// Keep whatever else is on the radio; only fill in what's required to transmit.
 		// The app keeps the radio's LoRa settings in LoRaConfigEntity, so start from that
 		// rather than from defaults. Fields the entity doesn't store (ignore list, fan)
-		// are the firmware defaults on a radio that has never had a region set.
+		// are the firmware defaults on a radio that has never had a region set;
+		// saveLoRaConfig puts back the radio's own receive amplifier mode.
 		var lora: Config.LoRaConfig
 		if let existing = node.loRaConfig {
 			lora = existing.toProto()

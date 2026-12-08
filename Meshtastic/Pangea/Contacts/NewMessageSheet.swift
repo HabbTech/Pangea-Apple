@@ -44,25 +44,28 @@ final class PangeaInbox: ObservableObject {
 	}
 
 	/// Handles pangea:// links. Returns false for anything that isn't ours.
+	/// - Parameter fromMessage: The link was tapped in a message off the mesh. Anyone can post one
+	///   with a friend's name and code and their own key, so only the code is kept and the key is
+	///   asked for over the mesh, as for a typed code.
 	@discardableResult
-	func handle(url: URL) -> Bool {
+	func handle(url: URL, fromMessage: Bool = false) -> Bool {
 		guard url.scheme?.lowercased() == PangeaCode.scheme else { return false }
 		if let group = GroupInvite(url: url) {
 			openJoin(group)
 		} else if let invite = PangeaCode.invite(from: url) {
-			open(invite)
+			open(fromMessage ? invite.codeOnly : invite)
 		}
 		return true
 	}
 
-	/// Anything scanned or pasted: a person's code or a group invite.
+	/// What the camera read: a person's code or a group invite.
 	@discardableResult
 	func handle(scanned text: String) -> Bool {
 		if let url = URL(string: text), let group = GroupInvite(url: url) {
 			openJoin(group)
 			return true
 		}
-		if let invite = PangeaCode.invite(from: text) {
+		if let invite = PangeaCode.scannedInvite(from: text) {
 			open(invite)
 			return true
 		}
@@ -93,6 +96,8 @@ struct NewMessageSheet: View {
 	@State private var scanError: String?
 	/// Contact waiting on "Remove from Contacts" to be confirmed.
 	@State private var removingContact: Int64?
+	/// Someone from a link, waiting on "Add" before their key goes to the radio.
+	@State private var confirmingInvite: PangeaCode.Invite?
 	@FocusState private var inputFocused: Bool
 
 	private var parsedInvite: PangeaCode.Invite? {
@@ -109,6 +114,9 @@ struct NewMessageSheet: View {
 			ScrollView {
 				VStack(alignment: .leading, spacing: 24) {
 					composeCard
+					if let confirmingInvite {
+						confirmCard(confirmingInvite)
+					}
 					resolverStatus
 					contactsCard
 					MyCodeCard()
@@ -130,7 +138,7 @@ struct NewMessageSheet: View {
 					if let url = URL(string: value), let group = GroupInvite(url: url) {
 						dismiss()
 						inbox.openJoin(group, afterDismissal: true)
-					} else if let scanned = PangeaCode.invite(from: value) {
+					} else if let scanned = PangeaCode.scannedInvite(from: value) {
 						scanError = nil
 						invite = scanned
 						input = scanned.code
@@ -179,6 +187,7 @@ struct NewMessageSheet: View {
 					.onChange(of: input) { _, newValue in
 						// Typing replaces whatever a scan or link filled in.
 						if let invite, newValue != invite.code { self.invite = nil }
+						if let confirmingInvite, newValue != confirmingInvite.code { self.confirmingInvite = nil }
 					}
 					.disabled(isBusy)
 				if input.isEmpty, UIPasteboard.general.hasStrings {
@@ -203,7 +212,8 @@ struct NewMessageSheet: View {
 			.background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
 			if let name = parsedInvite?.displayName {
-				Label(name, systemImage: "person.crop.circle.badge.checkmark")
+				// The name is whatever the link or QR code says, so nothing here vouches for it.
+				Label(Self.oneLineName(name), systemImage: "person.crop.circle")
 					.foregroundStyle(.secondary)
 			} else if !input.isEmpty && parsedInvite == nil && PangeaCode.looksComplete(input) {
 				Label("That code doesn't look right. Check it and try again.", systemImage: "exclamationmark.circle")
@@ -288,6 +298,121 @@ struct NewMessageSheet: View {
 		return String(localized: "Remove \(name) from Contacts?")
 	}
 
+	/// Asked before a link can put someone's key on the radio. Anyone can make a link with any
+	/// name and code in it, so the user decides, not the link.
+	private func confirmCard(_ pending: PangeaCode.Invite) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			Text(Self.confirmQuestion(for: pending))
+				.font(.headline)
+			Text("Only add them if you got this link from them. Your radio will use it to keep your messages to them private.")
+				.font(.footnote)
+				.foregroundStyle(.secondary)
+			HStack(spacing: 12) {
+				Button("Add") {
+					confirmingInvite = nil
+					resolver.resolve(pending, accessoryManager: accessoryManager, addsLinkContact: true)
+				}
+				.buttonStyle(.borderedProminent)
+				.tint(.accentFill)
+				Button("Cancel", role: .cancel) {
+					confirmingInvite = nil
+					// Not added: what's left is just their code, which can still be tried as typed.
+					invite = nil
+				}
+				.buttonStyle(.bordered)
+			}
+			.buttonBorderShape(.capsule)
+			.font(.subheadline.bold())
+		}
+		.statusCard(tint: .orange)
+	}
+
+	/// "Add Alice (@4KQ2-F9MX) as a contact?" The name is the link's, so it's kept to one short
+	/// line: it can't push the real code out of view or reorder it.
+	static func confirmQuestion(for invite: PangeaCode.Invite) -> String {
+		guard let name = invite.displayName.map(oneLineName), !name.isEmpty else {
+			return String(localized: "Add \(invite.code) as a contact?")
+		}
+		return String(localized: "Add \(name) (\(invite.code)) as a contact?")
+	}
+
+	/// Characters shown of a link's name, and the most UTF-16 units they may take. The second
+	/// limit catches a few characters each carrying thousands of combining marks.
+	static let linkNameCharacters = 40
+	static let linkNameUTF16 = 80
+
+	/// Combining marks kept on one character. Vietnamese and Thai use up to two, and a few
+	/// scripts stack three; past that they're only there to draw far above or below the line.
+	static let linkNameMarksPerCharacter = 3
+
+	/// A link's name on one line: line breaks, tabs and other control characters become spaces,
+	/// direction overrides are dropped, stacked accents are trimmed, characters drawn far
+	/// outside a line of text are dropped, runs of spaces are collapsed, and a name past either
+	/// limit is cut with "…".
+	static func oneLineName(_ name: String) -> String {
+		var scalars = String.UnicodeScalarView()
+		for scalar in name.unicodeScalars {
+			switch scalar.properties.generalCategory {
+			case .control, .lineSeparator, .paragraphSeparator:
+				scalars.append(" ")
+			default:
+				if !scalar.properties.isBidiControl && !drawsOutsideTheLine(scalar) { scalars.append(scalar) }
+			}
+		}
+		// Composed first, so an accent typed as a separate mark counts as part of its letter.
+		let words = withoutStackedMarks(String(scalars).precomposedStringWithCanonicalMapping)
+			.split(whereSeparator: \.isWhitespace)
+		let flat = words.joined(separator: " ")
+		var shown = ""
+		var utf16 = 0
+		for character in flat {
+			let size = character.utf16.count
+			guard shown.count < linkNameCharacters, utf16 + size <= linkNameUTF16 else {
+				return shown.trimmingCharacters(in: .whitespaces) + "…"
+			}
+			shown.append(character)
+			utf16 += size
+		}
+		return shown
+	}
+
+	/// Each character with at most `linkNameMarksPerCharacter` combining marks. Enclosing marks,
+	/// which draw a circle or box around everything before them, go too, all but the keycap
+	/// in emoji like 1️⃣. Variation selectors pick emoji or text style and draw nothing, so stay.
+	private static func withoutStackedMarks(_ text: String) -> String {
+		var result = String.UnicodeScalarView()
+		for character in text {
+			var marks = 0
+			for scalar in character.unicodeScalars {
+				switch scalar.properties.generalCategory {
+				case .nonspacingMark where !scalar.properties.isVariationSelector:
+					marks += 1
+					if marks <= linkNameMarksPerCharacter { result.append(scalar) }
+				case .enclosingMark:
+					if scalar.value == 0x20E3 { result.append(scalar) }
+				default:
+					result.append(scalar)
+				}
+			}
+		}
+		return String(result)
+	}
+
+	/// Characters that draw far wider or taller than a line of text: the long Arabic honorific
+	/// ligatures, the two- and three-em dashes, cuneiform, and the controls that stack Egyptian
+	/// hieroglyphs. None belongs in a person's name.
+	private static func drawsOutsideTheLine(_ scalar: Unicode.Scalar) -> Bool {
+		switch scalar.value {
+		case 0xFDFA, 0xFDFB, 0xFDFD,  // ﷺ ﷻ ﷽
+			 0x2E3A, 0x2E3B,          // ⸺ ⸻
+			 0x12000...0x1254F,       // cuneiform signs, numbers and punctuation
+			 0x13430...0x1345F:       // Egyptian hieroglyph format controls
+			return true
+		default:
+			return false
+		}
+	}
+
 	@ViewBuilder
 	private var resolverStatus: some View {
 		switch resolver.state {
@@ -309,7 +434,7 @@ struct NewMessageSheet: View {
 			VStack(alignment: .leading, spacing: 8) {
 				Label("Couldn't reach \(code) yet", systemImage: "antenna.radiowaves.left.and.right.slash")
 					.font(.headline)
-				Text("They might be out of range or have their radio off. Scanning their QR code or opening their link connects instantly, even from far away.")
+				Text("They might be out of range or have their radio off. Scanning their QR code, or opening a link they sent you outside the mesh, connects instantly, even from far away.")
 					.font(.footnote)
 					.foregroundStyle(.secondary)
 				Button("Try Again") {
@@ -340,6 +465,13 @@ struct NewMessageSheet: View {
 
 	private func start(_ invite: PangeaCode.Invite) {
 		inputFocused = false
+		// A key from a link only goes to the radio once the user says yes; a scanned QR code is that yes.
+		if resolver.needsConfirmation(invite, accessoryManager: accessoryManager) {
+			resolver.cancel()
+			confirmingInvite = invite
+			return
+		}
+		confirmingInvite = nil
 		resolver.resolve(invite, accessoryManager: accessoryManager)
 	}
 

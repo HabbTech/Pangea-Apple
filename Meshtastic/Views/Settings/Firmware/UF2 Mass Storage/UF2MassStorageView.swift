@@ -15,6 +15,7 @@ struct UF2MassStorageView: View {
 	
 	@State private var isExporting = false
 	@State private var document: FirmwareDocument?
+	@State private var integrityError: String?
 	
 	let fileURL: URL
 	var body: some View {
@@ -108,6 +109,14 @@ struct UF2MassStorageView: View {
 		// `idealHeight` is ignored here, so this has to be a hard minimum.
 		.frame(minHeight: 740)
 		#endif
+		.alert(
+			"Firmware Not Saved",
+			isPresented: Binding(get: { integrityError != nil }, set: { if !$0 { integrityError = nil } })
+		) {
+			Button("OK", role: .cancel) {}
+		} message: {
+			Text(integrityError ?? "")
+		}
 		.fileExporter(
 			isPresented: $isExporting,
 			document: document,
@@ -162,6 +171,12 @@ struct UF2MassStorageView: View {
 	
 	func prepareFirmwareForExport() {
 		if let data = try? Data(contentsOf: fileURL) {
+			do {
+				try FirmwareIntegrity.shared.checkBeforeFlash(data: data, from: fileURL)
+			} catch {
+				self.integrityError = error.localizedDescription
+				return
+			}
 			self.document = FirmwareDocument(data: data)
 			self.isExporting = true
 		}

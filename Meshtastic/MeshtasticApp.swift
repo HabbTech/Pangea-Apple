@@ -100,6 +100,34 @@ struct MeshtasticAppleApp: App {
 			if let persistenceController, persistenceController.needsLegacyImport {
 				legacyImport.start(into: persistenceController.container)
 			}
+			// Radio secrets an earlier version kept in the store move to the Keychain, after the
+			// old chats' import, which can bring some in.
+			if let persistenceController {
+				// Keychain items outlive the app. With no store before this launch, what an earlier
+				// install left there belongs to no radio here; before anything connects.
+				if persistenceController.isNewStore {
+					RadioSecretStore.shared.deleteAll()
+				}
+				Task {
+					await legacyImport.waitUntilFinished()
+					// The provisional store before the first unlock is empty: every secret would look
+					// like one with no settings. The next launch does this.
+					guard !legacyImport.needsFreeSpace, !persistenceController.isProvisionalPendingFirstUnlock else { return }
+					let context = ModelContext(persistenceController.container)
+					if RadioSecretStore.shared.moveSecretsOutOfStore(in: context) > 0 {
+						await persistenceController.clearStoreLog()
+					}
+					RadioSecretStore.shared.removeSecretsWithoutSettings(in: context, keeping: Int64(UserDefaults.preferredPeripheralNum))
+					// The same secrets in the old store copies kept on disk.
+					await CoreDataMigrationService.clearSecretsFromKeptStores()
+				}
+			}
+			// The removed docs translation uploader kept a GitHub token in the Keychain, and its
+			// switch in UserDefaults.
+			KeychainHelper.standard.deleteAll(service: KeychainHelper.retiredTranslationsService)
+			UserDefaults.standard.removeObject(forKey: "participateInDistributedTranslations")
+			// Map files shared to an earlier launch that closed before the user answered.
+			Router.removeUnansweredInboxCopies()
 			if !UserDefaults.firstLaunch {
 				// If this is first launch, we will show onboarding screens which
 				// Step through the authorization process. Do not start discovery

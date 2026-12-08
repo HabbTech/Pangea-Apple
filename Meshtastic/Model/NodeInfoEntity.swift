@@ -20,7 +20,7 @@ final class NodeInfoEntity {
 	/// ingest (`MeshPackets.adminAppPacket`), carried through backup restore, never cleared.
 	var hasBeenAdministered: Bool = false
 	/// True when this node signs its broadcast packets via XEdDSA and the radio has verified at least one
-	/// (NodeInfo.has_xeddsa_signed, field 14). Observed automatic trust — not a configurable setting.
+	/// (NodeInfo.has_xeddsa_signed, field 14). Says the packets were signed with its key, not who owns it.
 	var hasXeddsaSigned: Bool = false
 	/// True when the user verified this node's key in person — an in-person contact QR exchange
 	/// (SharedContact.manually_verified) or the radio's own verification flow. Reported by the
@@ -182,8 +182,8 @@ extension NodeInfoEntity {
 	}
 
 	/// True while the node's admin session is usable for a remote admin write: a non-empty
-	/// session passkey inside the firmware's 5-minute session window. Empty-passkey stamps
-	/// (from the local config download and post-save mirrors) don't count.
+	/// session passkey inside the firmware's 5-minute session window. Only an admin reply from
+	/// the node that carries a passkey moves the expiration; local downloads and saves don't.
 	var hasLiveAdminSession: Bool {
 		sessionPasskey?.isEmpty == false && (sessionExpiration ?? .distantPast) >= Date()
 	}

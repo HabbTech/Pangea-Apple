@@ -238,7 +238,7 @@ struct NodeListItem: View {
 		// The signing state shows only as the glyph beside the name, so VoiceOver
 		// announces it too — affirmative only, never for unsigned nodes.
 		if summary.hasXeddsaSigned {
-			desc += ", " + "Signed node".localized
+			desc += ", " + "Signed messages".localized
 		}
 		return desc
 	}

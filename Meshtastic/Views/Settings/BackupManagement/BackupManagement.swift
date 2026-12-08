@@ -197,8 +197,11 @@ struct BackupManagement: View {
 			let num = Int64(UserDefaults.preferredPeripheralNum)
 			return num > 0 ? num : nil
 		}()
+		// This backup and no other: the radio may have a newer one, or this may be a kept copy.
+		// When it's the connected radio's, a copy of what's in the store now is kept beside it first.
 		let restoreResult = await backupCurrentAndRestoreDatabase(
 			forNode: entry.nodeNum,
+			restoreKey: entry.key,
 			currentNodeNum: currentNodeNum,
 			accessoryManager: accessoryManager,
 			appState: accessoryManager.appState,
@@ -213,7 +216,7 @@ struct BackupManagement: View {
 		case .skipped(let reason):
 			restoreErrorMessage = reason
 		case .noBackupFound:
-			restoreErrorMessage = "No backup was found for this node."
+			restoreErrorMessage = String(localized: "No backup was found for this node.")
 		}
 	}
 
@@ -224,13 +227,15 @@ struct BackupManagement: View {
 			return num > 0 ? num : nil
 		}()
 		guard let nodeNum else {
-			backupErrorMessage = "No connected node found to back up."
+			backupErrorMessage = String(localized: "No connected node found to back up.")
 			return
 		}
 		let nodeName = accessoryManager.devices.first(where: { $0.num == nodeNum })?.longName
 		isBackingUp = true
 		defer { isBackingUp = false }
 
+		// Checked like every copy: it has to hold this radio's record, and the copy itself says
+		// which radio it is when the device id isn't known yet.
 		let result = await NodeBackupManager.shared.createBackup(
 			forNode: nodeNum,
 			deviceId: accessoryManager.connectedDeviceId,
@@ -242,7 +247,7 @@ struct BackupManagement: View {
 		case .skipped(let reason):
 			backupErrorMessage = reason
 		case .noBackupFound:
-			backupErrorMessage = "Backup could not be created."
+			backupErrorMessage = String(localized: "Backup could not be created.")
 		}
 	}
 }

@@ -308,7 +308,7 @@ struct Channels: View {
 							}
 							do {
 								try context.save()
-								Logger.data.info("💾 Saved Channel: \(channel.settings.name, privacy: .public)")
+								Logger.data.info("💾 Saved Channel: \(channel.settings.name, privacy: .private)")
 							} catch {
 								let nsError = error as NSError
 								Logger.data.error("Unresolved Core Data error in the channel editor. Error: \(nsError, privacy: .public)")
@@ -331,7 +331,7 @@ struct Channels: View {
 							context.delete(selectedChannel!)
 							do {
 								try context.save()
-								Logger.data.info("💾 Deleted Channel: \(channel.settings.name, privacy: .public)")
+								Logger.data.info("💾 Deleted Channel: \(channel.settings.name, privacy: .private)")
 							} catch {
 								let nsError = error as NSError
 								Logger.data.error("Unresolved Core Data error in the channel editor. Error: \(nsError, privacy: .public)")

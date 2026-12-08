@@ -27,6 +27,21 @@ extension LocalStatsRequestTransport {
 
 extension AccessoryManager {
 
+	/// Every admin message goes out through `send`, which records it here before it leaves, so
+	/// the reply (which can arrive before `send` returns) is recognised as one this app asked for.
+	/// Only get requests are recorded, each with the kind of reply it asks for; set, edit, reboot
+	/// and the rest get just a routing ack, so a record for them would only be left open.
+	/// Messages to the connected radio aren't recorded: its replies are taken as the radio's own.
+	func noteSentAdminRequest(_ data: ToRadio) {
+		guard case .packet(let packet) = data.payloadVariant,
+			  case .decoded(let decoded) = packet.payloadVariant,
+			  decoded.portnum == .adminApp,
+			  Int64(packet.to) != activeDeviceNum,
+			  let request = try? AdminMessage(serializedBytes: decoded.payload),
+			  let expected = MeshPackets.ExpectedAdminReply(request: request) else { return }
+		MeshPackets.noteAdminRequestSent(to: Int64(packet.to), packetId: packet.id, expecting: expected)
+	}
+
 	public func getCannedMessageModuleMessages(destNum: Int64, wantResponse: Bool) throws {
 		guard let deviceNum = self.activeConnection?.device.num else {
 			Logger.services.error("Error while sending CannedMessageModule request.  No active device.")
@@ -419,7 +434,9 @@ extension AccessoryManager {
 					newMessage.isEmoji = isEmoji
 					newMessage.admin = false
 					newMessage.channel = channel
-					if replyID > 0 {
+					// As stored: a message kept under a collision id has a negative one
+					// when its sender's number has the top bit set (see collisionMessageId).
+					if replyID != 0 {
 						newMessage.replyID = replyID
 					}
 					newMessage.messagePayload = message
@@ -502,8 +519,10 @@ extension AccessoryManager {
 					meshPacket.from	= UInt32(fromUserNum)
 					meshPacket.decoded = dataMessage
 					meshPacket.decoded.emoji = isEmoji ? 1 : 0
-					if replyID > 0 {
-						meshPacket.decoded.replyID = UInt32(replyID)
+					// A reply to a message kept under a collision id (MessageEntity.collisionMessageId)
+					// goes out with that message's on-air id, the bottom half.
+					if replyID != 0 {
+						meshPacket.decoded.replyID = UInt32(truncatingIfNeeded: replyID)
 					}
 					meshPacket.wantAck = true
 
@@ -637,8 +656,8 @@ extension AccessoryManager {
 		dataMessage.payload = payloadData
 		dataMessage.portnum = PortNum.textMessageApp
 		dataMessage.emoji = message.isEmoji ? 1 : 0
-		if message.replyID > 0 {
-			dataMessage.replyID = UInt32(message.replyID)
+		if message.replyID != 0 {
+			dataMessage.replyID = UInt32(truncatingIfNeeded: message.replyID)
 		}
 
 		var meshPacket = MeshPacket()
@@ -803,6 +822,8 @@ extension AccessoryManager {
 			if let txPower = currentLoRaConfig?.txPower {
 				channelSet.loraConfig.txPower = txPower
 			}
+			// Pangea: the receive amplifier is part of the radio, not the mesh; keep its own mode.
+			channelSet.loraConfig = RadioAmplifierModes.keepingRadioMode(channelSet.loraConfig, for: deviceNum)
 			targetChannelIndexes = channelSet.settings.indices.map { Int32($0) }
 		}
 
@@ -1352,7 +1373,7 @@ extension AccessoryManager {
 				traceRoute.node = receivingNode
 				do {
 					try context.save()
-					Logger.data.info("💾 Saved TraceRoute sent to node: \(String(receivingNode?.user?.longName ?? "Unknown".localized), privacy: .public)")
+					Logger.data.info("💾 Saved TraceRoute sent to node: \(String(receivingNode?.user?.longName ?? "Unknown".localized), privacy: .private)")
 				} catch {
 					let nsError = error as NSError
 					Logger.data.error("Error Updating Core Data BluetoothConfigEntity: \(nsError, privacy: .public)")
@@ -1372,8 +1393,10 @@ extension AccessoryManager {
 		/// send a request for ClientHistory with a time period matching the heartbeat
 		var sfPacket = StoreAndForward()
 		sfPacket.rr = StoreAndForward.RequestResponse.clientHistory
-		sfPacket.history.window = UInt32(toUser.userNode?.storeForwardConfig?.historyReturnWindow ?? 120)
-		sfPacket.history.lastRequest = UInt32(toUser.userNode?.storeForwardConfig?.lastRequest ?? 0)
+		// Both values come from the mesh; the window is stored as a bit pattern and the last
+		// request is clamped, so neither conversion can trap on a stored negative.
+		sfPacket.history.window = UInt32(truncatingIfNeeded: toUser.userNode?.storeForwardConfig?.historyReturnWindow ?? 120)
+		sfPacket.history.lastRequest = UInt32(clamping: toUser.userNode?.storeForwardConfig?.lastRequest ?? 0)
 		var meshPacket: MeshPacket = MeshPacket()
 		meshPacket.to = UInt32(toUser.num)
 		meshPacket.from	= UInt32(fromUser.num)
@@ -2648,6 +2671,11 @@ extension AccessoryManager {
 	}
 
 	public func saveSecurityConfig(config: Config.SecurityConfig, fromUser: UserEntity, toUser: UserEntity) async throws -> Int64 {
+		// Every Security save comes through here: the form, an imported profile, anything later.
+		guard !config.dropsPrivateKey(knownPublicKey: toUser.publicKey) else {
+			Logger.mesh.error("🚫 Not sending a Security config without the radio's private key")
+			throw AccessoryError.appError(String(localized: "This phone doesn't have the radio's private key, so the radio would make a new one. Reconnect to the radio and try again."))
+		}
 
 		var adminPacket = AdminMessage()
 		adminPacket.setConfig.security = config
@@ -2836,7 +2864,7 @@ extension AccessoryManager {
 
 		try await sendAdminMessageToRadio(meshPacket: meshPacket, adminDescription: messageDescription)
 
-		await MeshPackets.shared.upsertBluetoothConfigPacket(config: config, nodeNum: toUser.num, sessionPasskey: toUser.userNode?.sessionPasskey)
+		await MeshPackets.shared.upsertBluetoothConfigPacket(config: config, nodeNum: toUser.num)
 
 		return Int64(meshPacket.id)
 	}
@@ -3004,7 +3032,7 @@ extension AccessoryManager {
 		let messageDescription = "🛟 Saved Display Config for \(toUser.longName ?? "Unknown".localized)"
 		try await sendAdminMessageToRadio(meshPacket: meshPacket, adminDescription: messageDescription)
 
-		await MeshPackets.shared.upsertDisplayConfigPacket(config: config, nodeNum: toUser.num, sessionPasskey: toUser.userNode?.sessionPasskey)
+		await MeshPackets.shared.upsertDisplayConfigPacket(config: config, nodeNum: toUser.num)
 
 		return Int64(meshPacket.id)
 	}
@@ -3083,12 +3111,15 @@ extension AccessoryManager {
 		let messageDescription = "🛟 Saved Device Config for \(toUser.longName ?? "Unknown".localized)"
 		try await sendAdminMessageToRadio(meshPacket: meshPacket, adminDescription: messageDescription)
 
-		await MeshPackets.shared.upsertDeviceConfigPacket(config: config, nodeNum: toUser.num, sessionPasskey: toUser.userNode?.sessionPasskey)
+		await MeshPackets.shared.upsertDeviceConfigPacket(config: config, nodeNum: toUser.num)
 
 		return Int64(meshPacket.id)
 	}
 
 	public func saveLoRaConfig(config: Config.LoRaConfig, fromUser: UserEntity, toUser: UserEntity) async throws -> Int64 {
+		// Pangea: no LoRa form, profile or setup step knows the radio's receive amplifier mode, so
+		// every write here would turn it to the default, Off. Keep the one the radio reported.
+		let config = RadioAmplifierModes.keepingRadioMode(config, for: toUser.num)
 
 		var adminPacket = AdminMessage()
 		adminPacket.setConfig.lora = config
@@ -3112,7 +3143,7 @@ extension AccessoryManager {
 
 		try await sendAdminMessageToRadio(meshPacket: meshPacket, adminDescription: messageDescription)
 
-		await MeshPackets.shared.upsertLoRaConfigPacket(config: config, nodeNum: toUser.num, sessionPasskey: toUser.userNode?.sessionPasskey)
+		await MeshPackets.shared.upsertLoRaConfigPacket(config: config, nodeNum: toUser.num)
 
 		return Int64(meshPacket.id)
 	}

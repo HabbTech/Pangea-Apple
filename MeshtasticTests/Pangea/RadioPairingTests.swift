@@ -652,7 +652,7 @@ struct ClearRadioDataTests {
 	@Test func clearingAppDataCoversEveryPangeaSetting() {
 		#expect(Set(RadioPairing.localDefaultsKeys) == [
 			"preferredPeripheralId", "preferredPeripheralNum", "firstLaunch",
-			"pangeaEveryoneNotifications", "pangeaPairingCodeAttempts",
+			"pangeaEveryoneNotifications", "pangeaPairingCodeAttempts", "pangeaAmplifierModes",
 			"pangeaPendingRadioName", "pangeaPushCardWhenBack", "manualConnections",
 			"pangeaChatIcons"
 		])
@@ -743,6 +743,55 @@ struct ClearRadioDataTests {
 		#expect(helper.read(key: "SomethingElse", service: service, synchronizable: false) == "c")
 	}
 
+	/// The radio secrets, lockdown passphrases and the removed uploader's token in the Keychain,
+	/// and copies of a store that once failed to open, go too. Other Keychain services and files stay.
+	@Test func clearingAppDataRemovesSecretsAndBrokenStores() async throws {
+		let scratch = EraseScratch()
+		defer { scratch.remove() }
+		let fm = FileManager.default
+		let flat = scratch.storeFolders[0]
+		for name in ["Meshtastic.store-broken-1700000000", "Meshtastic.store-broken-1700000000-wal", "notes.txt"] {
+			try Data([1]).write(to: flat.appendingPathComponent(name))
+		}
+		#expect(scratch.radioSecrets.write(Data([1, 2, 3]), .privateKey, node: 7))
+		#expect(scratch.radioSecrets.write(Data("pw".utf8), .mqttPassword, node: 8))
+		let helper = KeychainHelper.standard
+		let peripheral = UUID().uuidString
+		defer {
+			_ = helper.delete(key: peripheral, service: scratch.lockdownService, synchronizable: false)
+			_ = helper.delete(key: "Other", service: scratch.keychainService, synchronizable: false)
+		}
+		#expect(helper.save(key: peripheral, value: "{}", service: scratch.lockdownService,
+							accessibility: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, synchronizable: false) == errSecSuccess)
+		#expect(helper.save(key: "Other", value: "c", service: scratch.keychainService, synchronizable: false) == errSecSuccess)
+		// As the uploader saved its token: no accessibility class, not synced.
+		let token: [String: Any] = [
+			kSecClass as String: kSecClassGenericPassword,
+			kSecAttrService as String: scratch.retiredService,
+			kSecAttrAccount as String: "github-token",
+			kSecValueData as String: Data("token".utf8)
+		]
+		#expect(SecItemAdd(token as CFDictionary, nil) == errSecSuccess)
+		defer { KeychainHelper.standard.deleteAll(service: scratch.retiredService) }
+		let suite = "pangea.tests.\(UUID().uuidString)"
+		let defaults = try #require(UserDefaults(suiteName: suite))
+		defer { defaults.removePersistentDomain(forName: suite) }
+		let profilesFolder = temporaryFolder("EraseSecrets")
+		defer { try? fm.removeItem(at: profilesFolder) }
+
+		await erase(scratch, profiles: ProfileStore(folder: profilesFolder),
+					invites: GroupInviteStore(defaults: defaults, key: "invites"), defaults: defaults,
+					clearStore: { true })
+
+		#expect(scratch.radioSecrets.read(.privateKey, node: 7) == nil)
+		#expect(scratch.radioSecrets.read(.mqttPassword, node: 8) == nil)
+		#expect(helper.read(key: peripheral, service: scratch.lockdownService, synchronizable: false) == nil)
+		#expect(helper.read(key: "Other", service: scratch.keychainService, synchronizable: false) == "c")
+		#expect(helper.read(key: "github-token", service: scratch.retiredService, synchronizable: false) == nil)
+		#expect(!fileNames(in: flat).contains { $0.contains("-broken-") })
+		#expect(fileNames(in: flat).contains("notes.txt"))
+	}
+
 	private struct DisconnectFailed: Error {}
 
 	/// The radio wouldn't let go: nothing is erased, and the caller is told so.
@@ -786,6 +835,10 @@ struct ClearRadioDataTests {
 	private struct EraseScratch {
 		let root = FileManager.default.temporaryDirectory.appendingPathComponent("EraseScratch-\(UUID().uuidString)", isDirectory: true)
 		let keychainService = "pangea.tests.\(UUID().uuidString)"
+		let lockdownService = "pangea.tests.lockdown.\(UUID().uuidString)"
+		/// Stands in for the removed translations uploader's service.
+		let retiredService = "pangea.tests.retired.\(UUID().uuidString)"
+		let radioSecrets = RadioSecretStore(service: "pangea.tests.secrets.\(UUID().uuidString)")
 		var backupFolder: URL { root.appendingPathComponent("Documents/NodeBackups", isDirectory: true) }
 		var oldBackupFolder: URL { root.appendingPathComponent("Application Support/NodeBackups", isDirectory: true) }
 		/// The flat Application Support folder and Catalyst's `Pangea` one inside it.
@@ -828,6 +881,12 @@ struct ClearRadioDataTests {
 			oldBackupFolders: [scratch.backupFolder, scratch.oldBackupFolder],
 			oldStoreFolders: scratch.storeFolders,
 			keychainService: scratch.keychainService,
+			radioSecrets: scratch.radioSecrets,
+			lockdownKeychainService: scratch.lockdownService,
+			retiredKeychainServices: [scratch.retiredService],
+			// The app's own TAK certificates, routes and server setting stay out of these tests
+			// (TAKServerTLSTests checks the TAK erase itself).
+			eraseTAK: {},
 			clearStore: clearStore
 		)
 	}

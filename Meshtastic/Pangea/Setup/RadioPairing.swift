@@ -78,8 +78,9 @@ enum RadioPairing {
 
 	/// Disconnects, stops auto-reconnecting, and removes that radio's chats from this device.
 	/// False, with nothing changed, when the radio didn't let go.
+	/// - Parameter radioSecrets: replaced only by tests.
 	@discardableResult
-	static func forget(accessoryManager: AccessoryManager, timeout: Duration = .seconds(5)) async -> Bool {
+	static func forget(accessoryManager: AccessoryManager, timeout: Duration = .seconds(5), radioSecrets: RadioSecretStore = .shared) async -> Bool {
 		let forgottenNum = accessoryManager.activeDeviceNum ?? Int64(UserDefaults.preferredPeripheralNum)
 		// A renumbered radio's backup is filed under its old number, but under the same device id.
 		let forgottenDevice = forgottenNum == 0 ? nil
@@ -91,14 +92,17 @@ enum RadioPairing {
 		UserDefaults.preferredPeripheralId = ""
 		UserDefaults.preferredPeripheralNum = 0
 		await clearRadioData()
+		// Every radio's settings went with the store, and so do the keys, passwords and
+		// amplifier modes kept beside them: a radio sends its own again when it connects.
+		radioSecrets.deleteAll()
+		RadioAmplifierModes.forgetAll()
 		// A copy of its chats kept by an earlier radio switch would bring them back if this
-		// radio were connected again.
+		// radio were connected again. Every copy goes, the ones set aside as damaged too.
 		if forgottenNum != 0 {
-			for entry in NodeBackupManager.shared.listBackups()
-			where entry.nodeNum == forgottenNum || (forgottenDevice != nil && entry.deviceId == forgottenDevice) {
-				_ = NodeBackupManager.shared.deleteBackup(forKey: entry.key)
-			}
+			NodeBackupManager.shared.deleteBackups(forNode: forgottenNum, deviceKey: forgottenDevice)
 		}
+		// What iOS keeps of the chats for Siri and CarPlay goes with them.
+		SiriDonations.deleteAll()
 		accessoryManager.startDiscovery()
 		Logger.pangea.info("📻 [Pairing] Forgot paired radio")
 		return true
@@ -185,6 +189,8 @@ enum RadioPairing {
 			PersistenceController.shared.destroyStoreAndRecreateContainer()
 			AccessoryManager.shared.rebindToCurrentContainer()
 		}
+		// No backup holds what goes into the store from now on (see `BackupEntry.storeID`).
+		NodeBackupManager.shared.liveStoreWasEmptied()
 		// Hand the store to the next clear waiting, if any; it keeps isClearing set.
 		if clearWaiters.isEmpty {
 			isClearing = false
@@ -214,8 +220,11 @@ enum RadioPairing {
 	/// Settings → App Settings → Clear App Data: everything the app has stored, for every radio,
 	/// so Pangea starts over as on a fresh install, with setup and pairing. Unlike Forget and
 	/// Pair a Different Radio, that takes my profile and everyone in Contacts too, every node
-	/// backup, the old Core Data chats an upgrade kept, radio private keys saved on this device
-	/// only (iCloud-synced ones stay, as across a reinstall) and saved manual connections. Downloaded maps and firmware stay: they're downloads, not data.
+	/// backup, the old Core Data chats an upgrade kept, copies of a store that once failed to open,
+	/// radio private keys saved on this device only (iCloud-synced ones stay, as across a
+	/// reinstall), the radio secrets, lockdown passphrases and a removed feature's token in the
+	/// Keychain, what was donated to Siri, and saved manual connections. The store file is then rebuilt so the deleted rows don't
+	/// linger in its free space. Downloaded maps and firmware stay: they're downloads, not data.
 	///
 	/// The store goes the same way as the radio's chats in `clearRadioData`, in place on the one
 	/// container, with every store-bound view unmounted meanwhile. Upstream replaced the
@@ -226,7 +235,8 @@ enum RadioPairing {
 	///   - disconnect: lets go of the radio first; if it throws, nothing is erased.
 	///   - clearStore: the clear itself; replaced only by tests.
 	///   - profiles, invites, chatIcons (nil: `ChatIconStore.shared`), defaults, backups (nil: `NodeBackupManager.shared`), oldBackupFolders,
-	///     oldStoreFolders, keychainService: where Pangea keeps the rest; replaced only by tests.
+	///     oldStoreFolders, keychainService, radioSecrets, lockdownKeychainService, retiredKeychainServices: where Pangea keeps
+	///     the rest; replaced only by tests.
 	/// - Returns: false, with nothing erased, when `disconnect` threw.
 	@discardableResult
 	static func eraseAppData(
@@ -239,6 +249,10 @@ enum RadioPairing {
 		oldBackupFolders: [URL] = NodeBackupManager.backupFolders,
 		oldStoreFolders: [URL] = CoreDataMigrationService.defaultSearchDirectories,
 		keychainService: String = Bundle.main.bundleIdentifier!,
+		radioSecrets: RadioSecretStore = .shared,
+		lockdownKeychainService: String = LockdownPassphraseStore.keychainService,
+		retiredKeychainServices: [String] = [KeychainHelper.retiredTranslationsService],
+		eraseTAK: @MainActor () -> Void = { TAKServerManager.shared.eraseAllData() },
 		clearStore: @MainActor () async -> Bool = { await MeshPackets.shared.clearDatabase(includeRoutes: true) }
 	) async -> Bool {
 		do {
@@ -270,12 +284,28 @@ enum RadioPairing {
 		if !KeychainHelper.standard.deleteAllLocal(withPrefix: KeychainHelper.privateKeyPrefix, service: keychainService) {
 			Logger.pangea.error("📻 [Pairing] Couldn't remove every saved private key")
 		}
+		// TAK: stops the server; removes its certificates, saved routes and any data package.
+		eraseTAK()
+		if !radioSecrets.deleteAll() {
+			Logger.pangea.error("📻 [Pairing] Couldn't remove every radio secret")
+		}
+		if !KeychainHelper.standard.deleteAllLocal(withPrefix: "", service: lockdownKeychainService) {
+			Logger.pangea.error("📻 [Pairing] Couldn't remove every lockdown passphrase")
+		}
+		// Left by features since removed; launch removes them too.
+		for service in retiredKeychainServices where !KeychainHelper.standard.deleteAll(service: service) {
+			Logger.pangea.error("📻 [Pairing] Couldn't remove an old Keychain item")
+		}
+		// A store that failed to open was renamed aside with everything in it.
+		PersistenceController.removeBrokenStoreCopies(in: oldStoreFolders)
+		SiriDonations.deleteAll()
 		await clearRadioData(profiles: profiles, clearStore: {
 			let cleared = await clearStore()
 			// While the lists are still unmounted, so nothing shows a contact on its way out.
 			eraseLocalData(profiles: profiles, invites: invites, chatIcons: chatIcons ?? .shared, defaults: defaults)
 			return cleared
 		})
+		await PersistenceController.shared.scrubDeletedData()
 		return true
 	}
 
@@ -295,8 +325,9 @@ enum RadioPairing {
 	}
 
 	/// What Clear App Data puts back as on a fresh install: no radio paired, so nothing
-	/// reconnects; setup shown again; the Everyone Nearby bell; the pairing-code tries per radio;
-	/// the name and push waiting for the radio; the saved manual connections; and the chat icons. App settings
+	/// reconnects; setup shown again; the Everyone Nearby bell; the pairing-code tries and
+	/// amplifier modes per radio; the name and push waiting for the radio; the saved manual
+	/// connections; and the chat icons. App settings
 	/// stay (Reset App Settings is separate), as do the iOS Bluetooth bonds
 	/// (`pairedPeripheralIds`) that iOS itself keeps.
 	static let localDefaultsKeys: [String] = [
@@ -306,6 +337,7 @@ enum RadioPairing {
 		UserDefaults.Keys.manualConnections.rawValue,
 		GroupChats.everyoneNotificationsKey,
 		RadioAutoConfig.pairingCodeAttemptsKey,
+		RadioAmplifierModes.defaultsKey,
 		ProfileSync.pendingNameKey,
 		ProfileSync.pushWhenBackKey,
 		ChatIconStore.defaultsKey

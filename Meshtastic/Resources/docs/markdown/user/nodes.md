@@ -208,11 +208,11 @@ Nodes with a particulate-matter sensor — reporting the firmware's Air Quality 
 
 An **Air Quality Metrics Log** entry appears under the node's logs, with a seven-day chart and table of the particulate-matter readings (configurable columns), a **Clear** action to delete stored readings, and **CSV export**.
 
-### Signed Node
+### Signed Messages
 
-If a node signs its broadcast packets, a green shield (🛡️) **Signed node** row appears in the detail view, marked **Verified automatically**. This means the radio has cryptographically verified an XEdDSA signature from this node (firmware 2.8 or later). Because a node's identity broadcast is itself signed, its name and identity are verified by extension.
+If a node signs its broadcast packets, a green shield (🛡️) **Signed messages** row appears in the detail view. This means the radio has cryptographically verified an XEdDSA signature from this node's key on its packets (firmware 2.8 or later). It does not vouch for the node's name: names can arrive unsigned, and others nearby can still change the name you see.
 
-This is *automatic* trust observed from the radio — distinct from manually verifying a contact's public key out-of-band, which is a separate, user-asserted action. The row only ever affirms the good state; nodes that don't sign simply show no shield, which is not a warning.
+The radio sets this on its own when it checks a signature. It is separate from verifying a contact in person, which you do yourself. The row only ever affirms the good state; nodes that don't sign simply show no shield, which is not a warning.
 
 ### Hardware Info
 

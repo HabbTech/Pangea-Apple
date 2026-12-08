@@ -547,13 +547,8 @@ struct Settings: View {
 
 	var developersSection: some View {
 		Section(header: Text("Developers")) {
-			NavigationLink(value: SettingsNavigationState.backupManagement) {
-				Label {
-					Text("Backup Management")
-				} icon: {
-					Image(systemName: "externaldrive")
-				}
-			}
+			// Backup Management sits in Backup & Restore (Expert Mode on every build), since the
+			// copies it lists are the only way back to a radio's earlier chats.
 			NavigationLink(value: SettingsNavigationState.coreDataBrowser) {
 				Label {
 					Text("Data Browser")

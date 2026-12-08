@@ -99,6 +99,18 @@
 <p>Settings URLs take no query parameters. The only path variant is
 <code>localMeshDiscovery/history</code>, which opens Local Mesh Discovery directly to its
 history view.</p>
+<p>A settings link opens only a screen the Settings list would show; any other lands on the
+Settings list itself (<code>Router.linkOpens</code>):</p>
+<ul>
+<li><strong>Standard mode:</strong> only <code>about</code>, <code>appSettings</code>, <code>routes</code>, <code>routeRecorder</code> and
+<code>firmwareUpdates</code> (<code>Router.standardModeLinkDestinations</code>). Every other screen, and any
+added later, opens only in Expert Mode. This includes the app's own notification links to
+<code>debugLogs</code> and <code>security</code>.</li>
+<li><strong>Developers screens</strong> (<code>Router.developerLinkDestinations</code>): only in Expert Mode on debug
+and TestFlight builds, the same as the Developers section.</li>
+</ul>
+<p><code>Router.navigate(toSetting:)</code> and the <code>navigationState</code> setter aren't checked: only Expert
+Mode's settings search, tests and launch state use them.</p>
 <table>
 <thead>
 <tr>
@@ -253,11 +265,11 @@ history view.</p>
 </tr>
 <tr>
 <td><a href="meshtastic:///settings/tak"><code>meshtastic:///settings/tak</code></a></td>
-<td>TAK Server</td>
+<td>TAK Server (Expert Mode)</td>
 </tr>
 <tr>
 <td><a href="meshtastic:///settings/takConfig"><code>meshtastic:///settings/takConfig</code></a></td>
-<td>TAK Module Config</td>
+<td>TAK Module Config (Expert Mode)</td>
 </tr>
 <tr>
 <td><strong>Logging</strong></td>
@@ -268,7 +280,7 @@ history view.</p>
 <td>Debug Logs</td>
 </tr>
 <tr>
-<td><strong>Developers</strong></td>
+<td><strong>Developers</strong> (Expert Mode, debug and TestFlight builds)</td>
 <td></td>
 </tr>
 <tr>

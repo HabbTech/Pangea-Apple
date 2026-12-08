@@ -16,7 +16,7 @@ extension Config.SecurityConfig: ConfigFormMessage {
 	init(entity: SecurityConfigEntity) {
 		self.init()
 		publicKey = entity.publicKey ?? Data()
-		privateKey = entity.privateKey ?? Data()
+		privateKey = entity.radioPrivateKey() ?? Data()
 		isManaged = entity.isManaged
 		serialEnabled = entity.serialEnabled
 		debugLogApiEnabled = entity.debugLogApiEnabled
@@ -130,6 +130,18 @@ extension Config.SecurityConfig {
 		adminKey = keys
 		if keys.allSatisfy(\.isEmpty) { isManaged = false }
 	}
+
+	/// Whether sending this would take away the radio's private key. Sent anything but a
+	/// 32-byte key that isn't all zeros, the radio makes itself a new key pair, and everyone it
+	/// has messaged privately then has the wrong key for it. A radio has a key whenever a public
+	/// key is known for it, here or as `knownPublicKey`. The phone's copy of the private key can
+	/// be missing (see `RadioSecretStore`), and the radio keeps its own, so Pangea never sends
+	/// such a config: the radio's key stays as it is.
+	func dropsPrivateKey(knownPublicKey: Data? = nil) -> Bool {
+		let hasPrivateKey = privateKey.count == SecurityKey.byteCount && privateKey.contains { $0 != 0 }
+		guard !hasPrivateKey else { return false }
+		return !publicKey.isEmpty || knownPublicKey?.isEmpty == false
+	}
 }
 
 struct SecurityConfig: View {
@@ -180,10 +192,11 @@ struct SecurityConfig: View {
 	var body: some View {
 		MetadataConfigForm(
 			node: node, title: "Security", overlay: Self.overlay(node: node),
+			canSave: { !$0.dropsPrivateKey(knownPublicKey: node?.user?.publicKey) },
 			request: accessoryManager.requestSecurityConfig,
 			save: { config, from, to in
 				// Read before the save, which writes the new key over the stored one.
-				let storedPrivateKey = node?.securityConfig?.privateKey ?? Data()
+				let storedPrivateKey = node?.securityConfig?.radioPrivateKey() ?? Data()
 				_ = try await accessoryManager.saveSecurityConfig(config: config, fromUser: from, toUser: to)
 				guard config.privateKey != storedPrivateKey else { return }
 				await privateKeyDidChange(config, fromUser: from, toUser: to)
@@ -313,6 +326,14 @@ private struct PrivateKeyRows: View {
 				Text(description)
 					.foregroundStyle(.secondary)
 					.font(idiom == .phone ? .caption : .callout)
+			}
+			// Saving without one would make the radio a new key pair (see dropsPrivateKey). The
+			// same check as Save's, so the reason shows whenever Save is off for it.
+			if config.dropsPrivateKey(knownPublicKey: node?.user?.publicKey) {
+				Label("Security settings can't be saved without the private key. If the field is empty, reconnect to the radio to load it.",
+					  systemImage: "exclamationmark.triangle.fill")
+					.font(.caption)
+					.foregroundStyle(.orange)
 			}
 		}
 		.onAppear { text = SecurityKey.text(config.privateKey) }

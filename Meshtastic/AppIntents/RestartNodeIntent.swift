@@ -10,6 +10,8 @@ import AppIntents
 
 struct RestartNodeIntent: AppIntent {
 	static let title: LocalizedStringResource = "Restart"
+	// Changes the radio or its settings, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
 	static let description: IntentDescription = "Restart to the node you are connected to"
 

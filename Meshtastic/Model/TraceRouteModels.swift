@@ -79,3 +79,36 @@ final class TraceRouteNodePositionEntity {
 
 	init() {}
 }
+
+extension TraceRouteEntity {
+	/// Most trace routes kept. Every trace route answer heard on the mesh is stored, from anyone,
+	/// so without a limit someone sending made-up answers grows the store for good.
+	static let maxStored = 1_000
+
+	/// Deletes the oldest trace routes beyond `cap`: ones heard on the mesh first, then ones we
+	/// sent, so a flood of answers to other people's requests can't push out the user's own.
+	/// Rows not saved yet are left alone, since one just made is still waiting for its time.
+	/// The caller saves.
+	/// - Returns: how many were deleted.
+	@discardableResult
+	static func pruneOldest(in context: ModelContext, cap: Int = TraceRouteEntity.maxStored) -> Int {
+		guard let count = try? context.fetchCount(FetchDescriptor<TraceRouteEntity>()), count > cap else { return 0 }
+		var removed = 0
+		for sent in [false, true] {
+			let overage = count - cap - removed
+			guard overage > 0 else { break }
+			var descriptor = FetchDescriptor<TraceRouteEntity>(
+				predicate: #Predicate { $0.sent == sent },
+				sortBy: [SortDescriptor(\.time, order: .forward)]
+			)
+			descriptor.fetchLimit = overage
+			descriptor.includePendingChanges = false
+			let oldest = (try? context.fetch(descriptor)) ?? []
+			for route in oldest {
+				context.delete(route)
+			}
+			removed += oldest.count
+		}
+		return removed
+	}
+}

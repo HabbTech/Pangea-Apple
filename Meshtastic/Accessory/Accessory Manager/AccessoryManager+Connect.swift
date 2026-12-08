@@ -54,6 +54,7 @@ extension AccessoryManager {
 		
 		// Clear any errors and stale state from last connection
 		lastConnectionError = nil
+		refusesRadioData = false
 		firmwareUpdateRequired = false
 		self.activeDeviceNum = nil
 		databaseDownloadedAt = nil
@@ -362,7 +363,11 @@ extension AccessoryManager {
 				await bleTransport.resumeScanningAfterConnectionEstablished()
 			}
 		} catch AccessoryError.tooManyRetries {
-			self.lastConnectionError = AccessoryError.tooManyRetries
+			// Pangea: a radio refused because the other radio's data couldn't be saved first (see
+			// `refuseRadioData`) keeps that reason, which says what to do; the retries aren't it.
+			if !Self.isRefusal(self.lastConnectionError) {
+				self.lastConnectionError = AccessoryError.tooManyRetries
+			}
 			try await self.closeConnection()
 			updateState(.discovering)
 		} catch {

@@ -87,21 +87,153 @@ enum PhotoCompressor {
 	/// claim to be 10000 × 10000 and cost hundreds of MB once decoded.
 	static let maxReceivedPixels = 512
 
+	/// The only formats `avatarData` writes. A photo comes from someone else's phone, and
+	/// ImageIO reads dozens of formats, each its own parser; nothing else is let near them.
+	static let avatarTypes: Set<String> = [UTType.heic.identifier, UTType.jpeg.identifier]
+
+	/// What the first bytes say the file is: a JPEG, or a HEIC (an ISO media file whose brand is
+	/// one Apple's HEIC encoder writes, holding only HEVC images). Checked before ImageIO sees
+	/// the data, so it never has to guess at anything else.
+	static func avatarType(of data: Data) -> UTType? {
+		let bytes = [UInt8](data.prefix(12))
+		if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
+			return .jpeg
+		}
+		if bytes.count == 12, bytes[4...7].elementsEqual("ftyp".utf8),
+		   ["heic", "heix", "mif1"].contains(String(decoding: bytes[8...11], as: UTF8.self)),
+		   holdsOnlyHEVC(data) {
+			return .heic
+		}
+		return nil
+	}
+
+	/// The kinds of item Apple's HEIC encoder writes: HEVC images, a grid of them, and metadata.
+	/// A HEIF file can hold images in other codecs (AV1, JPEG 2000…) under the same brand, and
+	/// ImageIO reports and decodes those as HEIC too.
+	static let heicItemTypes: Set<String> = ["hvc1", "grid", "Exif", "mime"]
+
+	/// Whether a HEIF file holds nothing but `heicItemTypes`, with an HEVC image (or a grid of
+	/// them) as its main picture. Read from the file's own item list, since ImageIO's type
+	/// doesn't say which codec is inside.
+	static func holdsOnlyHEVC(_ data: Data) -> Bool {
+		let bytes = [UInt8](data)
+		// The boxes Apple writes at the top: the brand, the item list, and the image data.
+		guard let top = isoBoxes(bytes, in: 0..<bytes.count),
+			  let brand = top.first, brand.type == "ftyp", brand.body.count >= 8,
+			  top.allSatisfy({ ["ftyp", "meta", "mdat", "free", "skip"].contains($0.type) }) else { return false }
+		// Nor anything that also calls itself AVIF.
+		let compatible = stride(from: brand.body.lowerBound + 8, to: brand.body.upperBound - 3, by: 4)
+			.map { String(decoding: bytes[$0..<$0 + 4], as: UTF8.self) }
+		guard !compatible.contains("avif"), !compatible.contains("avis") else { return false }
+
+		// One `meta` box (version and flags, then boxes), with one item list and one main item.
+		let metas = top.filter { $0.type == "meta" }
+		guard metas.count == 1, metas[0].body.count >= 4,
+			  let meta = isoBoxes(bytes, in: metas[0].body.lowerBound + 4..<metas[0].body.upperBound) else { return false }
+		let lists = meta.filter { $0.type == "iinf" }
+		let primaries = meta.filter { $0.type == "pitm" }
+		guard lists.count == 1, primaries.count == 1,
+			  let items = itemTypes(bytes, list: lists[0].body),
+			  let primary = primaryItem(bytes, box: primaries[0].body) else { return false }
+		return items.values.allSatisfy(heicItemTypes.contains) && ["hvc1", "grid"].contains(items[primary] ?? "")
+	}
+
+	/// The boxes laid end to end in `range` (type, and the bytes after the header), or nil if
+	/// one doesn't fit.
+	private static func isoBoxes(_ bytes: [UInt8], in range: Range<Int>) -> [(type: String, body: Range<Int>)]? {
+		var boxes: [(type: String, body: Range<Int>)] = []
+		var offset = range.lowerBound
+		while offset < range.upperBound {
+			let remaining = range.upperBound - offset
+			guard remaining >= 8 else { return nil }
+			var size = Int(bigEndian(bytes, at: offset, count: 4))
+			var header = 8
+			if size == 1 {
+				// The size follows as 64 bits.
+				guard remaining >= 16 else { return nil }
+				let large = bigEndian(bytes, at: offset + 8, count: 8)
+				guard large <= UInt64(remaining) else { return nil }
+				size = Int(large)
+				header = 16
+			} else if size == 0 {
+				// Runs to the end.
+				size = remaining
+			}
+			guard size >= header, size <= remaining else { return nil }
+			boxes.append((String(decoding: bytes[offset + 4..<offset + 8], as: UTF8.self), offset + header..<offset + size))
+			offset += size
+		}
+		return boxes
+	}
+
+	/// Item id to item type, from an `iinf` box. Nil if an entry is malformed, too old to name its
+	/// type, or listed twice.
+	private static func itemTypes(_ bytes: [UInt8], list: Range<Int>) -> [UInt32: String]? {
+		guard list.count >= 6 else { return nil }
+		let version = bytes[list.lowerBound]
+		let countSize = version == 0 ? 2 : 4
+		guard list.count >= 4 + countSize,
+			  let entries = isoBoxes(bytes, in: list.lowerBound + 4 + countSize..<list.upperBound),
+			  entries.count == Int(bigEndian(bytes, at: list.lowerBound + 4, count: countSize)) else { return nil }
+		var types: [UInt32: String] = [:]
+		for entry in entries {
+			// Version 2 and 3 name the type: id (2 or 4 bytes), protection index (2), type (4).
+			guard entry.type == "infe", entry.body.count >= 4 else { return nil }
+			let entryVersion = bytes[entry.body.lowerBound]
+			guard entryVersion == 2 || entryVersion == 3 else { return nil }
+			let idSize = entryVersion == 2 ? 2 : 4
+			let typeOffset = entry.body.lowerBound + 4 + idSize + 2
+			guard typeOffset + 4 <= entry.body.upperBound else { return nil }
+			let id = UInt32(bigEndian(bytes, at: entry.body.lowerBound + 4, count: idSize))
+			guard types[id] == nil else { return nil }
+			types[id] = String(decoding: bytes[typeOffset..<typeOffset + 4], as: UTF8.self)
+		}
+		return types
+	}
+
+	/// The main item's id, from a `pitm` box.
+	private static func primaryItem(_ bytes: [UInt8], box: Range<Int>) -> UInt32? {
+		guard box.count >= 6 else { return nil }
+		let idSize = bytes[box.lowerBound] == 0 ? 2 : 4
+		guard box.count >= 4 + idSize else { return nil }
+		return UInt32(bigEndian(bytes, at: box.lowerBound + 4, count: idSize))
+	}
+
+	/// `count` bytes from `offset` read as a big-endian number. The caller checks they're there.
+	private static func bigEndian(_ bytes: [UInt8], at offset: Int, count: Int) -> UInt64 {
+		bytes[offset..<offset + count].reduce(0) { $0 << 8 | UInt64($1) }
+	}
+
+	/// An image source for a photo in one of `avatarTypes`, opened as that type and then
+	/// checked to be it, or nil.
+	private static func avatarSource(_ data: Data) -> CGImageSource? {
+		guard let type = avatarType(of: data),
+			  let source = CGImageSourceCreateWithData(data as CFData, [
+				kCGImageSourceTypeIdentifierHint: type.identifier as CFString,
+				kCGImageSourceShouldCache: false
+			  ] as CFDictionary),
+			  let actual = CGImageSourceGetType(source) as String?, avatarTypes.contains(actual),
+			  CGImageSourceGetCount(source) == 1 else { return nil }
+		return source
+	}
+
 	static func isAcceptableAvatar(_ data: Data) -> Bool {
-		guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+		guard let source = avatarSource(data),
 			  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
 			  let width = properties[kCGImagePropertyPixelWidth] as? Int,
 			  let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
 		return width > 0 && height > 0 && width <= maxReceivedPixels && height <= maxReceivedPixels
 	}
 
-	/// Decoded at avatar size at most, whatever the file says about itself.
+	/// Decoded at avatar size at most, whatever the file says about itself. A photo saved
+	/// before formats were checked is checked here too, so it's simply not shown.
 	static func avatarImage(from data: Data) -> UIImage? {
-		guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+		guard let source = avatarSource(data),
 			  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
 				kCGImageSourceThumbnailMaxPixelSize: 256,
 				kCGImageSourceCreateThumbnailFromImageAlways: true,
-				kCGImageSourceCreateThumbnailWithTransform: true
+				kCGImageSourceCreateThumbnailWithTransform: true,
+				kCGImageSourceShouldCacheImmediately: false
 			  ] as CFDictionary) else { return nil }
 		return UIImage(cgImage: image)
 	}

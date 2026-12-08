@@ -49,6 +49,19 @@ Settings URLs take no query parameters. The only path variant is
 `localMeshDiscovery/history`, which opens Local Mesh Discovery directly to its
 history view.
 
+A settings link opens only a screen the Settings list would show; any other lands on the
+Settings list itself (`Router.linkOpens`):
+
+- **Standard mode:** only `about`, `appSettings`, `routes`, `routeRecorder` and
+  `firmwareUpdates` (`Router.standardModeLinkDestinations`). Every other screen, and any
+  added later, opens only in Expert Mode. This includes the app's own notification links to
+  `debugLogs` and `security`.
+- **Developers screens** (`Router.developerLinkDestinations`): only in Expert Mode on debug
+  and TestFlight builds, the same as the Developers section.
+
+`Router.navigate(toSetting:)` and the `navigationState` setter aren't checked: only Expert
+Mode's settings search, tests and launch state use them.
+
 | URL | Description |
 |-----|-------------|
 | [`meshtastic:///settings/about`](meshtastic:///settings/about) | About Meshtastic |
@@ -87,11 +100,11 @@ history view.
 | [`meshtastic:///settings/telemetry`](meshtastic:///settings/telemetry) | Telemetry |
 | [`meshtastic:///settings/trafficManagement`](meshtastic:///settings/trafficManagement) | Traffic Management |
 | **TAK** | |
-| [`meshtastic:///settings/tak`](meshtastic:///settings/tak) | TAK Server |
-| [`meshtastic:///settings/takConfig`](meshtastic:///settings/takConfig) | TAK Module Config |
+| [`meshtastic:///settings/tak`](meshtastic:///settings/tak) | TAK Server (Expert Mode) |
+| [`meshtastic:///settings/takConfig`](meshtastic:///settings/takConfig) | TAK Module Config (Expert Mode) |
 | **Logging** | |
 | [`meshtastic:///settings/debugLogs`](meshtastic:///settings/debugLogs) | Debug Logs |
-| **Developers** | |
+| **Developers** (Expert Mode, debug and TestFlight builds) | |
 | [`meshtastic:///settings/backupManagement`](meshtastic:///settings/backupManagement) | Backup Management |
 | [`meshtastic:///settings/coreDataBrowser`](meshtastic:///settings/coreDataBrowser) | Data Browser (DEBUG only) |
 | [`meshtastic:///settings/deviceLinks`](meshtastic:///settings/deviceLinks) | Device Links |

@@ -8,7 +8,14 @@
 </head>
 <body data-page="tak">
 <h1>TAK Integration</h1>
-<p>The Meshtastic app supports Team Awareness Kit (TAK) integration, enabling interoperability with ATAK (Android Team Awareness Kit), iTAK, and other CoT (Cursor-on-Target) compatible systems over LoRa mesh radio — no cellular or internet required.</p>
+<p>The app supports Team Awareness Kit (TAK) integration in Expert Mode, enabling interoperability with ATAK (Android Team Awareness Kit), iTAK, and other CoT (Cursor-on-Target) compatible systems over LoRa mesh radio — no cellular or internet required.</p>
+<h2>Who Can Connect</h2>
+<ul>
+<li><strong>iTAK on the same iPhone or iPad.</strong> The app runs a small TAK server that listens only on the device itself (<code>127.0.0.1:8089</code>). iTAK connects to it with the data package described below, and the app carries its traffic over your radio.</li>
+<li><strong>TAK users on other devices, over the mesh.</strong> The app uses the same TAK formats on the air as Meshtastic's Android app and ATAK plugin, so ATAK users on Android with their own Meshtastic radio exchange positions and chat with you.</li>
+<li><strong>Not supported:</strong> TAK apps on another device (ATAK on Android, WinTAK on Windows) connecting to the app's server. The server isn't reachable from other devices; those users join through the mesh with their own radio.</li>
+</ul>
+<p>The TAK Server only runs while Expert Mode is on. Turning Expert Mode off stops it; turning it back on restarts it if it was enabled. While the server is off, the app ignores TAK traffic from the mesh.</p>
 <h2>What is TAK?</h2>
 <p>TAK is a situational awareness platform widely used in tactical, emergency management, and outdoor recreation contexts. It displays the positions and status of team members on a shared map. Meshtastic bridges TAK users over LoRa, so teams stay connected without requiring cellular or internet coverage.</p>
 <h2>Supported Device Roles</h2>
@@ -38,9 +45,9 @@
 <div class="tips-callout"><strong>Tip — Firmware version</strong>
 The full TAK V2 wire format (shapes, routes, markers, casevac, emergency) requires firmware <strong>2.8.0 or later</strong> on the connected radio. Older firmware still supports PLI and GeoChat over the legacy V1 format — the app falls back automatically.</div>
 <h2>TAK Server Screen</h2>
-<p><strong>Settings → TAK Server</strong> is the single destination for everything TAK-related. The screen is organized top-to-bottom so you can configure your identity, start the server, and pair an ATAK / iTAK client in one pass.</p>
+<p><strong>Settings → TAK Server</strong> is the single destination for everything TAK-related. The screen is organized top-to-bottom so you can configure your identity, start the server, and set up iTAK on this device in one pass.</p>
 <h3>TAK Identity</h3>
-<p>The first section, <strong>TAK Identity</strong>, controls the firmware-level team and role identity the radio attaches to every position report. It appears only on firmware <strong>2.8.0 or later</strong>, which is where the radio began reading its TAK configuration. On older firmware the section is hidden, because the radio would ignore anything set there. The rest of the screen still works: TAK traffic falls back to the legacy format described above.</p>
+<p>The first section, <strong>TAK Identity</strong>, controls the firmware-level team and role identity the radio attaches to every position report. The radio reads these settings from firmware <strong>2.8.0</strong>; on older firmware they have no effect. The rest of the screen still works: TAK traffic falls back to the legacy format described above.</p>
 <table>
 <thead>
 <tr>
@@ -75,13 +82,24 @@ The pickers stay disabled until the connected radio reports its TAK module confi
 <li><strong>Read-only mode</strong> (treat the app as a TAK observer that doesn't forward CoT to the mesh) and <strong>mesh-to-CoT relay</strong> toggles.</li>
 </ul>
 <div class="tips-callout"><strong>Tip — Primary channel requirements</strong>
-The TAK Server runs in <strong>read-only mode</strong> until your primary channel has a non-default name and a non-default 256-bit encryption key. Use the <strong>Fix Channel</strong> button on the warning banner to apply a recommended TAK preset (Short Fast, new AES key, name &quot;TAK&quot;) in one tap.</div>
+The TAK Server runs in <strong>read-only mode</strong> until your primary channel has a name and its own encryption key of at least 128 bits (not the default key). Use the <strong>Fix Channel</strong> button on the warning banner to apply a recommended TAK preset (Short Fast, new 256-bit AES key, name &quot;TAK&quot;) in one tap.</div>
 <h3>Certificates</h3>
-<p>Import a P12 (PKCS#12) or PEM bundle for mTLS-protected ATAK / iTAK connections. The app stores the certificates encrypted in the keychain — they're not visible to other apps or to iTunes/Finder file sharing.</p>
+<p>The first time the server starts, the app makes its own certificate authority (CA), server certificate and client certificate on this device (RSA 2048, SHA-256). Every install gets different ones; none ship with the app. They're kept in the keychain with this-device-only access, so they never move to another device, even through a backup. Certificates imported in earlier versions are switched to this-device-only access when the app starts.</p>
+<p>The server uses mutual TLS and accepts a TAK app only if it presents a client certificate that chains to the accepted CA. A client with no certificate, or with one from another install's data package, is refused. Other apps on the device can't connect without the data package.</p>
+<ul>
+<li><strong>Reset TAK Certificates</strong> makes a new set and removes any certificates you imported. TAK apps set up with an earlier data package can't connect until they import the new one.</li>
+<li>The server and client certificates last two years. The screen shows when they expire and warns in their last month. In that month the app makes new ones when the server starts, when you open the app while it runs, or when you download the data package, and says so with a note on this screen (and a notification when the download didn't make them); import the new data package in iTAK then. A set made while the device's clock was ahead is made again the same way. If new ones can't be saved, the server keeps running on the current ones and shows why.</li>
+</ul>
+<p><strong>Using your own CA.</strong> <strong>Import Server .p12</strong> uses a server certificate from your own CA (<strong>Use Pangea's</strong> goes back). <strong>Import CA .pem</strong> accepts clients your CA signed. Once a CA is imported, <em>only</em> its clients can connect — the client certificate in the app's own data package stops working — so also <strong>Import Client .p12</strong> (signed by your CA) for data packages to carry. <strong>Delete All</strong> removes the imported CAs. The CA, server and client certificates earlier versions shipped in the app can't be imported: their keys are public.</p>
+<p><strong>Clear App Data</strong> removes every TAK certificate and turns the TAK Server off.</p>
 <h3>Data Package</h3>
-<p>Export a TAK data package zip that you can sideload into ATAK / iTAK. The client uses it to find and trust the app's local server without manually entering a host, port, or certificate.</p>
+<p><strong>Download TAK Server Data Package</strong> saves <code>Pangea_TAK_Server.zip</code>. Save it to Files, then import it in iTAK as a server data package. It points iTAK at <code>127.0.0.1:8089</code> over SSL and carries the CA certificate to trust the server with, plus a client certificate and its password.</p>
+<p>The package uses the TAK Server layout (<code>MANIFEST/manifest.xml</code>, <code>certs/*.pref</code>, <code>certs/*.p12</code>). The <code>.p12</code> files use the widely supported PKCS#12 encryption (3DES with a SHA-1 MAC) and a long random password from the pref file.</p>
+<div class="warning-callout"><strong>Warning — Keep the data package to yourself</strong>
+Anyone with the file can connect to your TAK server. Don't send it to anyone; each person on your team sets up their own device.</div>
+<p>The app keeps no copy of the package once you've saved it or cancelled. Earlier versions left one in the app's Documents folder (<strong>Files → Pangea</strong>), with any imported certificates and their passwords; the app deletes it when it starts.</p>
 <h2>Receiving Routes</h2>
-<p>When another node on the mesh sends a route CoT (<code>b-m-r</code>), the app automatically writes it as a KML data package to <code>Documents/TAK Routes/</code> and posts an iOS notification so you don't miss it:</p>
+<p>When another node on the mesh sends a route CoT (<code>b-m-r</code>) while the TAK Server is running, the app automatically writes it as a KML data package to <code>Documents/TAK Routes/</code> and posts an iOS notification so you don't miss it:</p>
 <table>
 <thead>
 <tr>
@@ -100,11 +118,12 @@ The TAK Server runs in <strong>read-only mode</strong> until your primary channe
 </tr>
 <tr>
 <td>Body</td>
-<td>Saved to Files → Meshtastic → TAK Routes. Open in iTAK to import.</td>
+<td>Saved to Files → Pangea → TAK Routes. Open in iTAK to import.</td>
 </tr>
 </tbody>
 </table>
-<p>iTAK silently ignores route CoT received over its TCP streaming connection, so this fallback lets you import the route manually. Tap the notification, then in Files navigate to <strong>On My iPhone → Meshtastic → TAK Routes</strong>, share the <code>.zip</code> to iTAK, and choose <strong>Import Mission Package</strong>.</p>
+<p>iTAK silently ignores route CoT received over its TCP streaming connection, so this fallback lets you import the route manually. Tap the notification, then in Files navigate to <strong>On My iPhone → Pangea → TAK Routes</strong>, share the <code>.zip</code> to iTAK, and choose <strong>Import Mission Package</strong>.</p>
+<p>The folder keeps the newest 50 routes, and at most three <strong>Route Received</strong> notifications go out in any ten minutes. Routes past that are still saved, without a notification.</p>
 <div class="tips-callout"><strong>Tip — Where are my routes?</strong>
 The <code>TAK Routes</code> folder is created the first time a route arrives. If you don't see it, no routes have been received yet. The KML inside the zip is a standard KML 2.2 LineString — you can also open it in Google Earth or any KML viewer.</div>
 <h2>How It Works Under the Hood</h2>
@@ -113,13 +132,18 @@ The <code>TAK Routes</code> folder is created the first time a route arrives. If
 <h2>Troubleshooting</h2>
 <p><strong>TAK client won't connect</strong></p>
 <ul>
-<li>Make sure the in-app TAK Server is enabled in <strong>Settings → TAK Server</strong>.</li>
+<li>Make sure Expert Mode is on and the in-app TAK Server is enabled in <strong>Settings → TAK Server</strong>.</li>
+<li>Import the data package from this device again. After <strong>Reset TAK Certificates</strong>, or once the certificates have been renewed, older packages stop working — as do packages from versions that shipped one built-in certificate for every install.</li>
+<li>If you imported your own CA, the TAK app needs a client certificate from that CA: <strong>Import Client .p12</strong>, then download the data package again.</li>
+<li>ATAK and WinTAK on other devices can't connect to this server; they join through the mesh with their own radio.</li>
+</ul>
+<p><strong>TAK client connects but can't send to the mesh</strong></p>
+<ul>
 <li>Confirm your primary channel has a non-default name <strong>and</strong> encryption key — the server runs in read-only mode otherwise. Use <strong>Fix Channel</strong> in the warning banner if shown.</li>
-<li>For mTLS clients, confirm a P12 / PEM bundle was imported under <strong>Certificates</strong>.</li>
 </ul>
 <p><strong>Routes don't show up in iTAK</strong></p>
 <ul>
-<li>iTAK ignores route CoT from TCP streaming on purpose. Open the saved zip from <strong>Files → Meshtastic → TAK Routes</strong> and import it as a Mission Package.</li>
+<li>iTAK ignores route CoT from TCP streaming on purpose. Open the saved zip from <strong>Files → Pangea → TAK Routes</strong> and import it as a Mission Package.</li>
 <li>If the <code>TAK Routes</code> folder is missing, no route CoT has arrived yet.</li>
 </ul>
 <p><strong>Identity pickers are disabled</strong></p>
@@ -129,8 +153,9 @@ The <code>TAK Routes</code> folder is created the first time a route arrives. If
 </ul>
 <h2>Requirements</h2>
 <ul>
+<li>Expert Mode, in <strong>Settings → App Settings</strong>.</li>
 <li>Firmware <strong>2.3 or later</strong> on your radio for basic TAK PLI / GeoChat; <strong>2.8.0 or later</strong> for the full TAK V2 wire format.</li>
-<li>An ATAK / iTAK / TAK-compatible client app on your phone or tablet.</li>
+<li>iTAK, or another TAK app that imports TAK Server data packages, on the same phone or tablet.</li>
 <li>Device configured with the <strong>TAK</strong> or <strong>TAK Tracker</strong> role.</li>
 </ul>
 </body>

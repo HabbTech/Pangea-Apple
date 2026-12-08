@@ -53,12 +53,12 @@ The fork is per-send (not per-session) so a radio that upgrades mid-session jump
 
 ## Receive Dispatch
 
-`AccessoryManager.swift`'s exhaustive portnum switch dispatches incoming TAK packets to handlers in `AccessoryManager+TAK.swift`:
+`AccessoryManager.swift`'s exhaustive portnum switch dispatches incoming TAK packets to handlers in `AccessoryManager+TAK.swift`. Each one returns at once unless `TAKServerManager.shared.isRunning`: with the server off, nothing from TAK is decoded, saved, acknowledged over the air, or remembered.
 
 | Portnum | Handler | Behavior |
 |---------|---------|----------|
-| `.atakPlugin` (72) | `handleATAKPluginPacket(_:)` | Decode bare `TAKPacket` protobuf; convert PLI / GeoChat to `CoTMessage`; forward to TAK clients via `TAKServerManager.shared.broadcast(_:)`. |
-| `.atakPluginV2` (78) | `handleATAKPluginV2Packet(_:)` | zstd-decompress with `TakCompressor`; rebuild CoT XML with `CotXmlBuilder`; strip the XML prologue and inter-tag whitespace; forward raw XML via `broadcastRawXml(_:)` so shape detail (`<link point>` vertices, colors, stroke) survives. Route CoT (`b-m-r`) triggers the [route data package](#route-data-packages) side-effect. |
+| `.atakPlugin` (72) | `handleATAKPluginPacket(_:)` | Decode bare `TAKPacket` protobuf; convert PLI / GeoChat to `CoTMessage`; forward to TAK clients via `TAKServerManager.shared.broadcast(_:)`. The bridge remembers at most `TAKMeshtasticBridge.maxKnownContacts` (500) callsigns. |
+| `.atakPluginV2` (78) | `handleATAKPluginV2Packet(_:)` | zstd-decompress with `TakCompressor`; `takClientXML(fromV2:)` rebuilds CoT XML with `CotXmlBuilder`, strips the XML prologue and inter-tag whitespace, drops characters XML 1.0 doesn't allow, and returns nil (the packet is dropped and logged) for an event `XMLParser` can't read; forward raw XML via `broadcastRawXml(_:)` so shape detail (`<link point>` vertices, colors, stroke) survives. Route CoT (`b-m-r`) triggers the [route data package](#route-data-packages) side-effect. |
 | `.atakForwarder` (257) | `handleATAKForwarderPacket(_:)` | Hand off to `GenericCoTHandler.handleIncomingForwarderPacket(_:)`, which reassembles Fountain fragments and zlib-decompresses the resulting CoT XML before broadcasting. |
 
 ## TAKPacket-SDK
@@ -88,7 +88,9 @@ private enum QueuedPayload {
 }
 ```
 
-`broadcast(_:)` enqueues `.message` payloads; `broadcastRawXml(_:)` enqueues `.rawXml` so V2 shapes / routes / markers retain their detail elements. The queue has a 5-minute TTL and a 50-entry cap. `drainOfflineQueue()` dispatches the right path per payload variant when a client (re)connects.
+`broadcast(_:)` enqueues `.message` payloads; `broadcastRawXml(_:)` enqueues `.rawXml` so V2 shapes / routes / markers retain their detail elements. The queue has a 5-minute TTL and a 50-entry cap, and is only filled while the server runs. `drainOfflineQueue()` dispatches the right path per payload variant when a client (re)connects.
+
+Everything written to a TAK app goes through `String.xmlEscaped` (or, for the SDK's XML, `xmlCharactersOnly`), which also drops characters XML 1.0 can't carry even escaped (C0 controls other than tab, newline and carriage return, and U+FFFE/U+FFFF). One of those in mesh text would make a TAK app drop the event or the whole stream. `xmlEscaped` and `xmlUnescaped` work one Unicode scalar at a time: `&` followed by a combining mark is a single `Character`, so a character-wise replace leaves it raw. The SDK's `CotXmlBuilder` escapes character-wise, so `takClientXML(fromV2:)` checks its output with `XMLParser` and drops what doesn't parse.
 
 ## Route Data Packages
 
@@ -96,11 +98,11 @@ private enum QueuedPayload {
 
 The pipeline:
 
-1. `generateKml(routeXml:)` extracts `<event uid>`, `<contact callsign>`, and every `<link point="lat,lon,hae">` waypoint via `attributeValue(in:on:named:)`, which supports both single- and double-quoted attributes.
-2. `sanitizeForFilename(_:)` strips path separators, control chars, and `..` sequences from the route UID so it's safe to use in file names and the temp directory path. `escapeXml(_:)` separately escapes the value before interpolation into the manifest's `value="..."` attribute.
-3. `generateDataPackage(routeXml:)` writes the KML and `manifest.xml` to a temp directory and zips them with `NSFileCoordinator(readingItemAt:options:.forUploading)`.
-4. `saveToDocuments(fileName:zipData:)` writes the zip to `Documents/TAK Routes/<sanitizedUid>.zip` (creating the directory on first use).
-5. `AccessoryManager+TAK.handleATAKPluginV2Packet(_:)` posts a `Notification` titled **Route Received** with the route callsign as subtitle and body **Saved to Files → Meshtastic → TAK Routes. Open in iTAK to import.**
+1. `generateKml(routeXml:)` extracts `<event uid>`, `<contact callsign>`, and every `<link point="lat,lon,hae">` waypoint via `attributeValue(in:on:named:)`, which supports both single- and double-quoted attributes and returns the value with its entities decoded once (`A&amp;B` is `A&B`), so it's escaped once on the way out.
+2. `sanitizeForFilename(_:)` keeps only ASCII letters, digits, `-`, `_` and `.` from the route UID (anything else becomes `_`), collapses `..`, and caps it at 100 characters, which are then 100 bytes. When anything was replaced, collapsed, trimmed or cut, it ends in `-` and the first 8 hex digits of the UID's SHA-256 (still within 100), so UIDs that differ only in replaced characters don't share a file. `escapeXml(_:)` (`String.xmlEscaped`) separately escapes the value before interpolation into the manifest's `value="..."` attribute.
+3. `generateDataPackage(routeXml:)` writes `MANIFEST/manifest.xml` and the KML into a stored zip with `TAKZipWriter`.
+4. `saveToDocuments(fileName:zipData:)` writes the zip to `Documents/TAK Routes/<sanitizedUid>.zip` (creating the directory on first use) and keeps the newest `maxSavedRoutes` (50).
+5. `AccessoryManager+TAK.handleATAKPluginV2Packet(_:)` posts a `Notification` titled **Route Received** with the route callsign as subtitle and body **Saved to Files → Pangea → TAK Routes. Open in iTAK to import.** `RouteNotificationLimiter` allows at most 3 of these in any 10 minutes; later routes are saved without one.
 
 ## Capabilities
 

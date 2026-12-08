@@ -323,7 +323,7 @@ private struct FirmwareContentView: View {
 					}
 					if let suggestedFileNameHint {
 						VStack(alignment: .leading, spacing: 2) {
-							Text("Suggested file pattern").font(.caption).foregroundColor(.secondary)
+							Text("Firmware file name for this device").font(.caption).foregroundColor(.secondary)
 							Text(suggestedFileNameHint).font(.caption).textSelection(.enabled)
 						}
 					}
@@ -739,6 +739,18 @@ private struct FirmwareRow: View {
 				if firmwareFile.firmwareType == .bin && !accessoryManager.checkIsVersionSupported(forVersion: minimumESP32OTAVersion) {
 					FirmwareTagView("Requires \(minimumESP32OTAVersion)+", color: .orange)
 				}
+				if firmwareFile.hasUnverifiedCopy {
+					// With no release build to fetch, a fresh download isn't on offer: say so plainly.
+					Group {
+						if firmwareFile.canDownload {
+							Text("Not verified. Download it again to install it.")
+						} else {
+							Text("Not verified, so it can't be installed. Delete it.")
+						}
+					}
+					.font(.caption2)
+					.foregroundStyle(.orange)
+				}
 			}
 
 			Spacer()
@@ -749,7 +761,10 @@ private struct FirmwareRow: View {
 
 			case .downloaded:
 				Button {
-					onInstall(firmwareFile.firmwareType, firmwareFile.localUrl)
+					// A file changed since it was listed flips back to Download instead.
+					if firmwareFile.confirmStillDownloaded() {
+						onInstall(firmwareFile.firmwareType, firmwareFile.localUrl)
+					}
 				} label: {
 					HStack(alignment: .firstTextBaseline, spacing: 2.0) {
 						Text("Install")
@@ -762,20 +777,25 @@ private struct FirmwareRow: View {
 				.disabled(firmwareFile.firmwareType == .bin && !accessoryManager.checkIsVersionSupported(forVersion: minimumESP32OTAVersion))
 
 			case .notDownloaded:
-				Button {
-					Task {
-						try? await firmwareFile.download()
+				if firmwareFile.canDownload {
+					Button {
+						Task {
+							try? await firmwareFile.download()
+						}
+					} label: {
+						Text("Download")
 					}
-				} label: {
-					Text("Download")
+					.buttonStyle(.bordered)
+					.buttonBorderShape(.capsule)
+					.controlSize(.small)
 				}
-				.buttonStyle(.bordered)
-				.buttonBorderShape(.capsule)
-				.controlSize(.small)
 			case .unavailable:
-				Text("Not built for this device")
-					.font(.caption2)
-					.foregroundColor(.secondary)
+				// An unverified copy already says what to do with it.
+				if !firmwareFile.hasUnverifiedCopy {
+					Text("Not built for this device")
+						.font(.caption2)
+						.foregroundColor(.secondary)
+				}
 
 			case .error:
 				Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red)
@@ -892,14 +912,37 @@ private struct FirmwareReleaseNotesWebView: UIViewRepresentable {
 
 	func makeUIView(context: Context) -> WKWebView {
 		let config = WKWebViewConfiguration()
+		// Release notes come from GitHub and may carry raw HTML. Nothing here needs script.
+		config.defaultWebpagePreferences.allowsContentJavaScript = false
 		let webView = WKWebView(frame: .zero, configuration: config)
 		webView.isOpaque = false
 		webView.backgroundColor = .clear
 		webView.scrollView.backgroundColor = .clear
+		webView.navigationDelegate = context.coordinator
 		return webView
 	}
 
 	func updateUIView(_ webView: WKWebView, context: Context) {
 		webView.loadHTMLString(html, baseURL: nil)
+	}
+
+	func makeCoordinator() -> Coordinator {
+		Coordinator()
+	}
+
+	/// Nothing in the notes loads anything in this view, which has no address bar to show where
+	/// it went: no redirects, frames or forms. A web link the user taps opens in the browser.
+	final class Coordinator: NSObject, WKNavigationDelegate {
+		func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+			guard let url = action.request.url else { return .cancel }
+			// The notes themselves, loaded as a string.
+			if url.scheme == "about" { return .allow }
+			let isWeb = url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http"
+			if isWeb, DocLinkPolicy.opensOutside(url, linkActivated: action.navigationType == .linkActivated,
+												 mainFrame: action.targetFrame?.isMainFrame ?? true) {
+				await UIApplication.shared.open(url)
+			}
+			return .cancel
+		}
 	}
 }

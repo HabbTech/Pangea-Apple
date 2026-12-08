@@ -115,7 +115,8 @@ actor DirectMessageSummaryActor {
 				DirectMessageSummaryMessage(
 					messageId: $0.messageId,
 					timestamp: $0.messageTimestamp,
-					payload: $0.messagePayload ?? " ",
+					// A message whose sender couldn't be confirmed isn't previewed as theirs.
+					payload: $0.unconfirmedSender ? String(localized: "Unverified message") : $0.messagePayload ?? " ",
 					read: $0.read,
 					fromNum: $0.fromUser?.num,
 					toNum: $0.toUser?.num

@@ -15,6 +15,8 @@ struct SendWaypointIntent: AppIntent {
 	var defaultDate = Date.now.addingTimeInterval(60 * 480)
 
 	static let title = LocalizedStringResource("Send a Waypoint")
+	// Sends over the radio as the owner, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
 	@Parameter(title: "Name", default: "Dropped Pin")
 	var nameParameter: String?

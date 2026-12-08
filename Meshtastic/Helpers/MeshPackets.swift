@@ -67,6 +67,16 @@ func generateMessageMarkdown(message: String) -> String {
 	return messageWithMarkdown
 }
 
+extension MeshPackets {
+	/// Firmware keeps at most 200 bytes of canned messages, the same cap the editor holds to.
+	static let cannedMessagesMaxBytes = 200
+
+	/// Canned messages cut to what the firmware keeps, at a character boundary, like a ringtone.
+	nonisolated static func clampedCannedMessages(_ messages: String) -> String {
+		clampedRingtone(messages, maxBytes: cannedMessagesMaxBytes)
+	}
+}
+
 /// Identifies one locally initiated automatic config refresh. The radio protocol reserves a
 /// single config nonce, so this ownership stays local rather than appearing on the wire.
 struct AutomaticChannelRefreshOwner: Equatable, Sendable {
@@ -214,6 +224,181 @@ actor MeshPackets {
 		// and can trip reused-rowid "destroyed by ModelContext.reset" traps.
 		Task { await previous.invalidate() }
 		Logger.data.info("♻️ [MeshPackets] Recreated shared instance to release ModelContext memory")
+	}
+
+	// MARK: - Sent Admin Requests
+
+	/// The reply an admin request asks for. A reply from the node carries the request's packet
+	/// id back as its request id, and must also be the kind of reply that request asks for.
+	/// Requests with no admin reply (set_*, edit transactions, reboot, factory reset, favorite,
+	/// remove, add_contact and the rest) get only a routing ack, so they have no expected reply.
+	enum ExpectedAdminReply: Equatable, Sendable {
+		case config(AdminMessage.ConfigType)
+		case moduleConfig(AdminMessage.ModuleConfigType)
+		case deviceMetadata
+		case cannedMessages
+		case ringtone
+		case owner
+		case channel(index: Int32)
+
+		/// The reply `request` asks for, or nil when it gets no admin reply.
+		init?(request: AdminMessage) {
+			switch request.payloadVariant {
+			case .getConfigRequest(let type): self = .config(type)
+			case .getModuleConfigRequest(let type): self = .moduleConfig(type)
+			case .getDeviceMetadataRequest: self = .deviceMetadata
+			case .getCannedMessageModuleMessagesRequest: self = .cannedMessages
+			case .getRingtoneRequest: self = .ringtone
+			case .getOwnerRequest: self = .owner
+			// The request counts channels from 1; the reply carries the 0-based index.
+			case .getChannelRequest(let number) where number > 0 && number <= UInt32(Int32.max):
+				self = .channel(index: Int32(number) - 1)
+			default: return nil
+			}
+		}
+
+		/// True when `reply` is the reply this request asks for.
+		func isAnswered(by reply: AdminMessage) -> Bool {
+			switch (self, reply.payloadVariant) {
+			case (.config(let type), .getConfigResponse(let config)):
+				return ExpectedAdminReply.configType(of: config) == type
+			case (.moduleConfig(let type), .getModuleConfigResponse(let moduleConfig)):
+				return ExpectedAdminReply.moduleConfigType(of: moduleConfig) == type
+			case (.deviceMetadata, .getDeviceMetadataResponse),
+				 (.cannedMessages, .getCannedMessageModuleMessagesResponse),
+				 (.ringtone, .getRingtoneResponse),
+				 (.owner, .getOwnerResponse):
+				return true
+			case (.channel(let index), .getChannelResponse(let channel)):
+				return channel.index == index
+			default:
+				return false
+			}
+		}
+
+		static func configType(of config: Config) -> AdminMessage.ConfigType? {
+			switch config.payloadVariant {
+			case .device: .deviceConfig
+			case .position: .positionConfig
+			case .power: .powerConfig
+			case .network: .networkConfig
+			case .display: .displayConfig
+			case .lora: .loraConfig
+			case .bluetooth: .bluetoothConfig
+			case .security: .securityConfig
+			case .sessionkey: .sessionkeyConfig
+			case .deviceUi: .deviceuiConfig
+			case nil: nil
+			}
+		}
+
+		static func moduleConfigType(of moduleConfig: ModuleConfig) -> AdminMessage.ModuleConfigType? {
+			switch moduleConfig.payloadVariant {
+			case .mqtt: .mqttConfig
+			case .serial: .serialConfig
+			case .externalNotification: .extnotifConfig
+			case .storeForward: .storeforwardConfig
+			case .rangeTest: .rangetestConfig
+			case .telemetry: .telemetryConfig
+			case .cannedMessage: .cannedmsgConfig
+			case .audio: .audioConfig
+			case .remoteHardware: .remotehardwareConfig
+			case .neighborInfo: .neighborinfoConfig
+			case .ambientLighting: .ambientlightingConfig
+			case .detectionSensor: .detectionsensorConfig
+			case .paxcounter: .paxcounterConfig
+			case .statusmessage: .statusmessageConfig
+			case .trafficManagement: .trafficmanagementConfig
+			case .tak: .takConfig
+			case .meshBeacon: .meshbeaconConfig
+			case nil: nil
+			}
+		}
+	}
+
+	/// An admin request this app sent, by the node it went to, its packet id and the reply it
+	/// asks for. Only a reply of that kind, from that node, carrying that id answers it.
+	private struct SentAdminRequest {
+		let destination: Int64
+		let packetId: UInt32
+		let expected: ExpectedAdminReply
+		let sentAt: Date
+	}
+
+	/// Static for the same reason as the channel refresh stages: `recreateShared()` swaps the
+	/// actor, and a request sent before the swap is still answered after it.
+	nonisolated(unsafe) private static var sentAdminRequests: [SentAdminRequest] = []
+	private static let sentAdminRequestsLock = NSLock()
+	/// Enough for a full remote config download plus the requests around it.
+	static let sentAdminRequestLimit = 128
+	/// Replies over several hops, with retries, can be slow, but not this slow.
+	static let sentAdminRequestLifetime: TimeInterval = 300
+
+	/// Remembers an admin request the app is sending and the reply it asks for, so that reply
+	/// can be told apart from an admin response nobody asked for.
+	nonisolated static func noteAdminRequestSent(to destination: Int64, packetId: UInt32, expecting expected: ExpectedAdminReply, at date: Date = Date()) {
+		guard packetId != 0 else { return }
+		sentAdminRequestsLock.withLock {
+			sentAdminRequests.removeAll { date.timeIntervalSince($0.sentAt) > sentAdminRequestLifetime }
+			sentAdminRequests.append(SentAdminRequest(destination: destination, packetId: packetId, expected: expected, sentAt: date))
+			if sentAdminRequests.count > sentAdminRequestLimit {
+				sentAdminRequests.removeFirst(sentAdminRequests.count - sentAdminRequestLimit)
+			}
+		}
+	}
+
+	/// True when the app recently sent `destination` an admin request with this packet id that
+	/// is still waiting for its reply.
+	nonisolated static func adminRequestWasSent(to destination: Int64, packetId: UInt32, now: Date = Date()) -> Bool {
+		guard packetId != 0 else { return false }
+		return sentAdminRequestsLock.withLock {
+			sentAdminRequests.contains {
+				$0.destination == destination && $0.packetId == packetId
+					&& now.timeIntervalSince($0.sentAt) <= sentAdminRequestLifetime
+			}
+		}
+	}
+
+	/// Takes the record of a request this app sent, so only the first reply to it counts. A
+	/// reply of the wrong kind leaves the record open, so it can't use up the real reply's turn.
+	nonisolated static func consumeAdminRequest(to destination: Int64, packetId: UInt32, answeredBy reply: AdminMessage, now: Date = Date()) -> Bool {
+		guard packetId != 0 else { return false }
+		return sentAdminRequestsLock.withLock {
+			guard let index = sentAdminRequests.firstIndex(where: {
+				$0.destination == destination && $0.packetId == packetId
+					&& now.timeIntervalSince($0.sentAt) <= sentAdminRequestLifetime
+					&& $0.expected.isAnswered(by: reply)
+			}) else { return false }
+			sentAdminRequests.remove(at: index)
+			return true
+		}
+	}
+
+	/// For a packet carrying the connected radio's number: whether the radio made it. Its own
+	/// packets are made on the radio. One its firmware marks as heard over LoRa or MQTT only
+	/// claims our number. Older firmware leaves the mechanism unset.
+	nonisolated static func madeOnConnectedRadio(_ packet: MeshPacket) -> Bool {
+		!packet.viaMqtt && packet.transportMechanism == .transportInternal
+	}
+
+	/// Whether an admin response may be stored. Anyone on a shared channel can send an admin
+	/// response with any `from`, so one is only taken when it comes from the connected radio
+	/// itself, or is addressed to us and answers an admin request this app sent to that node:
+	/// same node, same id, and the kind of reply that request asks for (a lora config request
+	/// is never answered by a security config). A request is answered once: a second reply
+	/// with the same id is dropped, so a copy sent after the real one can't overwrite it.
+	/// Packet ids travel in the clear, so someone who hears a request can still race the real
+	/// reply with one of the same kind; this does not authenticate the sender.
+	/// Calling this uses up the request it matches.
+	nonisolated static func acceptsAdminResponse(_ packet: MeshPacket, reply: AdminMessage, connectedNodeNum: Int64?) -> Bool {
+		let from = Int64(packet.from)
+		if let connectedNodeNum, from == connectedNodeNum {
+			return madeOnConnectedRadio(packet)
+		}
+		if let connectedNodeNum, Int64(packet.to) != connectedNodeNum {
+			return false
+		}
+		return consumeAdminRequest(to: from, packetId: packet.decoded.requestID, answeredBy: reply)
 	}
 
 	// MARK: - Save Helpers
@@ -1025,7 +1210,7 @@ actor MeshPackets {
 					node.metadata = storedMetadata
 				}
 				storedMetadata.update(from: metadata)
-				if sessionPasskey?.count != 0 {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					node.sessionPasskey = sessionPasskey
 					node.sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1334,115 +1519,118 @@ actor MeshPackets {
 	}
 
 	func adminAppPacket (packet: MeshPacket, connectedNodeNum: Int64? = nil) {
-		if let adminMessage = try? AdminMessage(serializedBytes: packet.decoded.payload) {
-
-			if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getCannedMessageModuleMessagesResponse(adminMessage.getCannedMessageModuleMessagesResponse) {
-
-				if let cmmc = try? CannedMessageModuleConfig(serializedBytes: packet.decoded.payload) {
-					let logString = String.localizedStringWithFormat("Canned Messages Messages Received For: %@".localized, packet.from.toHex())
-					Logger.admin.info("🥫 \(logString, privacy: .public)")
-
-					let packetFrom = Int64(packet.from)
-					let fetchDescriptor = FetchDescriptor<NodeInfoEntity>(predicate: #Predicate { $0.num == packetFrom })
-
-					do {
-						let fetchedNode = try modelContext.fetch(fetchDescriptor)
-						if fetchedNode.count == 1 {
-							let messages =  String(cmmc.textFormatString())
-								.replacingOccurrences(of: "11: ", with: "")
-								.replacingOccurrences(of: "\"", with: "")
-								.trimmingCharacters(in: .whitespacesAndNewlines)
-								.components(separatedBy: "\n").first ?? ""
-							fetchedNode[0].cannedMessageConfig?.messages = messages
-							savePendingChanges()
-							Logger.data.info("💾 Updated Canned Messages Messages For: \(fetchedNode.first?.num.toHex() ?? "Unknown".localized, privacy: .public)")
-						}
-					} catch {
-						Logger.data.error("💥 Error Deserializing ADMIN_APP packet.")
-					}
-				}
-			} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getChannelResponse(adminMessage.getChannelResponse) {
-				channelPacket(channel: adminMessage.getChannelResponse, fromNum: Int64(packet.from))
-			} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getDeviceMetadataResponse(adminMessage.getDeviceMetadataResponse) {
-				deviceMetadataPacket(metadata: adminMessage.getDeviceMetadataResponse, fromNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-			} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getConfigResponse(adminMessage.getConfigResponse) {
-				let config = adminMessage.getConfigResponse
-				if config.payloadVariant == Config.OneOf_PayloadVariant.bluetooth(config.bluetooth) {
-					upsertBluetoothConfigPacket(config: config.bluetooth, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.device(config.device) {
-					upsertDeviceConfigPacket(config: config.device, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.display(config.display) {
-					self.upsertDisplayConfigPacket(config: config.display, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.lora(config.lora) {
-					self.upsertLoRaConfigPacket(config: config.lora, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.network(config.network) {
-					self.upsertNetworkConfigPacket(config: config.network, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.position(config.position) {
-					self.upsertPositionConfigPacket(config: config.position, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.power(config.power) {
-					self.upsertPowerConfigPacket(config: config.power, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				} else if config.payloadVariant == Config.OneOf_PayloadVariant.security(config.security) {
-					self.upsertSecurityConfigPacket(config: config.security, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
-				}
-			} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getModuleConfigResponse(adminMessage.getModuleConfigResponse) {
-				let moduleConfig = adminMessage.getModuleConfigResponse
-				if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.ambientLighting(moduleConfig.ambientLighting) {
-					self.upsertAmbientLightingModuleConfigPacket(config: moduleConfig.ambientLighting, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.audio(moduleConfig.audio) {
-					self.upsertAudioModuleConfigPacket(config: moduleConfig.audio, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.cannedMessage(moduleConfig.cannedMessage) {
-					self.upsertCannedMessagesModuleConfigPacket(config: moduleConfig.cannedMessage, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.detectionSensor(moduleConfig.detectionSensor) {
-					self.upsertDetectionSensorModuleConfigPacket(config: moduleConfig.detectionSensor, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.externalNotification(moduleConfig.externalNotification) {
-					self.upsertExternalNotificationModuleConfigPacket(config: moduleConfig.externalNotification, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.mqtt(moduleConfig.mqtt) {
-					self.upsertMqttModuleConfigPacket(config: moduleConfig.mqtt, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.rangeTest(moduleConfig.rangeTest) {
-					self.upsertRangeTestModuleConfigPacket(config: moduleConfig.rangeTest, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.serial(moduleConfig.serial) {
-					self.upsertSerialModuleConfigPacket(config: moduleConfig.serial, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.storeForward(moduleConfig.storeForward) {
-					self.upsertStoreForwardModuleConfigPacket(config: moduleConfig.storeForward, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.telemetry(moduleConfig.telemetry) {
-					self.upsertTelemetryModuleConfigPacket(config: moduleConfig.telemetry, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.tak(moduleConfig.tak) {
-					self.upsertTAKModuleConfigPacket(config: moduleConfig.tak, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.statusmessage(moduleConfig.statusmessage) {
-					self.upsertStatusMessageModuleConfigPacket(config: moduleConfig.statusmessage, nodeNum: Int64(packet.from))
-				} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.trafficManagement(moduleConfig.trafficManagement) {
-					self.upsertTrafficManagementModuleConfigPacket(config: moduleConfig.trafficManagement, nodeNum: Int64(packet.from))
-				}
-			} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getRingtoneResponse(adminMessage.getRingtoneResponse) {
-				if let rt = try? RTTTLConfig(serializedBytes: packet.decoded.payload) {
-					self.upsertRtttlConfigPacket(ringtone: rt.ringtone, nodeNum: Int64(packet.from))
-				}
-			} else {
-				Logger.admin.error("🕸️ MESH PACKET received Admin App UNHANDLED \((try? packet.decoded.jsonString()) ?? "JSON Decode Failure", privacy: .public)")
-			}
-			// An admin *response* carrying a session passkey is proof an admin request we
-			// sent to this node succeeded, so remember that it has been administered.
-			// Marking requires a response variant (never a request another node sent),
-			// a response correlated to a request (requestID != 0), and a packet addressed
-			// to the connected node — an unsolicited or forwarded admin message never
-			// unlocks the remote-admin UI. Runs after the handlers above so a node first
-			// heard via a metadata response exists by now.
-			if let connectedNodeNum,
-			   packet.decoded.requestID != 0,
-			   Int64(packet.to) == connectedNodeNum,
-			   !adminMessage.sessionPasskey.isEmpty {
-				switch adminMessage.payloadVariant {
-				case .getChannelResponse, .getOwnerResponse, .getConfigResponse, .getModuleConfigResponse,
-					 .getCannedMessageModuleMessagesResponse, .getDeviceMetadataResponse, .getRingtoneResponse,
-					 .getDeviceConnectionStatusResponse, .getNodeRemoteHardwarePinsResponse, .getUiConfigResponse:
-					markNodeAdministered(num: Int64(packet.from))
-				default:
-					break
-				}
-			}
-			// Save an ack for the admin message log for each admin message response received as we stopped sending acks if there is also a response to reduce airtime.
-			self.adminResponseAck(packet: packet)
+		// Every handler below writes for `packet.from`, including session passkeys and admin
+		// keys, so nothing is stored from an admin message that does not pass the gate. The
+		// gate checks what kind of reply this is, so the message is read first.
+		guard let adminMessage = try? AdminMessage(serializedBytes: packet.decoded.payload) else {
+			Logger.admin.warning("🕸️ Ignoring an admin message from \(packet.from.toHex(), privacy: .public) that could not be read")
+			return
 		}
+		guard MeshPackets.acceptsAdminResponse(packet, reply: adminMessage, connectedNodeNum: connectedNodeNum) else {
+			Logger.admin.warning("🕸️ Ignoring an admin message from \(packet.from.toHex(), privacy: .public) that does not answer a request this app sent")
+			return
+		}
+		if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getCannedMessageModuleMessagesResponse(adminMessage.getCannedMessageModuleMessagesResponse) {
+
+			let logString = String.localizedStringWithFormat("Canned Messages Messages Received For: %@".localized, packet.from.toHex())
+			Logger.admin.info("🥫 \(logString, privacy: .public)")
+
+			let packetFrom = Int64(packet.from)
+			let fetchDescriptor = FetchDescriptor<NodeInfoEntity>(predicate: #Predicate { $0.num == packetFrom })
+
+			do {
+				let fetchedNode = try modelContext.fetch(fetchDescriptor)
+				if fetchedNode.count == 1 {
+					fetchedNode[0].cannedMessageConfig?.messages = Self.clampedCannedMessages(adminMessage.getCannedMessageModuleMessagesResponse)
+					savePendingChanges()
+					Logger.data.info("💾 Updated Canned Messages Messages For: \(fetchedNode.first?.num.toHex() ?? "Unknown".localized, privacy: .public)")
+				}
+			} catch {
+				Logger.data.error("💥 Error Deserializing ADMIN_APP packet.")
+			}
+		} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getChannelResponse(adminMessage.getChannelResponse) {
+			channelPacket(channel: adminMessage.getChannelResponse, fromNum: Int64(packet.from))
+		} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getDeviceMetadataResponse(adminMessage.getDeviceMetadataResponse) {
+			deviceMetadataPacket(metadata: adminMessage.getDeviceMetadataResponse, fromNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+		} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getConfigResponse(adminMessage.getConfigResponse) {
+			let config = adminMessage.getConfigResponse
+			if config.payloadVariant == Config.OneOf_PayloadVariant.bluetooth(config.bluetooth) {
+				upsertBluetoothConfigPacket(config: config.bluetooth, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.device(config.device) {
+				upsertDeviceConfigPacket(config: config.device, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.display(config.display) {
+				self.upsertDisplayConfigPacket(config: config.display, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.lora(config.lora) {
+				self.upsertLoRaConfigPacket(config: config.lora, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.network(config.network) {
+				self.upsertNetworkConfigPacket(config: config.network, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.position(config.position) {
+				self.upsertPositionConfigPacket(config: config.position, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.power(config.power) {
+				self.upsertPowerConfigPacket(config: config.power, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if config.payloadVariant == Config.OneOf_PayloadVariant.security(config.security) {
+				self.upsertSecurityConfigPacket(config: config.security, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			}
+		} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getModuleConfigResponse(adminMessage.getModuleConfigResponse) {
+			let moduleConfig = adminMessage.getModuleConfigResponse
+			if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.ambientLighting(moduleConfig.ambientLighting) {
+				self.upsertAmbientLightingModuleConfigPacket(config: moduleConfig.ambientLighting, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.audio(moduleConfig.audio) {
+				self.upsertAudioModuleConfigPacket(config: moduleConfig.audio, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.cannedMessage(moduleConfig.cannedMessage) {
+				self.upsertCannedMessagesModuleConfigPacket(config: moduleConfig.cannedMessage, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.detectionSensor(moduleConfig.detectionSensor) {
+				self.upsertDetectionSensorModuleConfigPacket(config: moduleConfig.detectionSensor, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.externalNotification(moduleConfig.externalNotification) {
+				self.upsertExternalNotificationModuleConfigPacket(config: moduleConfig.externalNotification, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.mqtt(moduleConfig.mqtt) {
+				self.upsertMqttModuleConfigPacket(config: moduleConfig.mqtt, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.neighborInfo(moduleConfig.neighborInfo) {
+				self.upsertNeighborInfoModuleConfigPacket(config: moduleConfig.neighborInfo, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.paxcounter(moduleConfig.paxcounter) {
+				self.upsertPaxCounterModuleConfigPacket(config: moduleConfig.paxcounter, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.rangeTest(moduleConfig.rangeTest) {
+				self.upsertRangeTestModuleConfigPacket(config: moduleConfig.rangeTest, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.serial(moduleConfig.serial) {
+				self.upsertSerialModuleConfigPacket(config: moduleConfig.serial, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.storeForward(moduleConfig.storeForward) {
+				self.upsertStoreForwardModuleConfigPacket(config: moduleConfig.storeForward, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.telemetry(moduleConfig.telemetry) {
+				self.upsertTelemetryModuleConfigPacket(config: moduleConfig.telemetry, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.tak(moduleConfig.tak) {
+				self.upsertTAKModuleConfigPacket(config: moduleConfig.tak, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.statusmessage(moduleConfig.statusmessage) {
+				self.upsertStatusMessageModuleConfigPacket(config: moduleConfig.statusmessage, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			} else if moduleConfig.payloadVariant == ModuleConfig.OneOf_PayloadVariant.trafficManagement(moduleConfig.trafficManagement) {
+				self.upsertTrafficManagementModuleConfigPacket(config: moduleConfig.trafficManagement, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+			}
+		} else if adminMessage.payloadVariant == AdminMessage.OneOf_PayloadVariant.getRingtoneResponse(adminMessage.getRingtoneResponse) {
+			self.upsertRtttlConfigPacket(ringtone: adminMessage.getRingtoneResponse, nodeNum: Int64(packet.from), sessionPasskey: adminMessage.sessionPasskey)
+		} else {
+			Logger.admin.error("🕸️ MESH PACKET received Admin App UNHANDLED \((try? packet.decoded.jsonString()) ?? "JSON Decode Failure", privacy: .public)")
+		}
+		// An admin *response* carrying a session passkey is proof an admin request we
+		// sent to this node succeeded, so remember that it has been administered.
+		// Marking requires a response variant (never a request another node sent),
+		// a response correlated to a request (requestID != 0), and a packet addressed
+		// to the connected node — an unsolicited or forwarded admin message never
+		// unlocks the remote-admin UI. Runs after the handlers above so a node first
+		// heard via a metadata response exists by now.
+		if let connectedNodeNum,
+		   packet.decoded.requestID != 0,
+		   Int64(packet.to) == connectedNodeNum,
+		   !adminMessage.sessionPasskey.isEmpty {
+			switch adminMessage.payloadVariant {
+			case .getChannelResponse, .getOwnerResponse, .getConfigResponse, .getModuleConfigResponse,
+				 .getCannedMessageModuleMessagesResponse, .getDeviceMetadataResponse, .getRingtoneResponse,
+				 .getDeviceConnectionStatusResponse, .getNodeRemoteHardwarePinsResponse, .getUiConfigResponse:
+				markNodeAdministered(num: Int64(packet.from))
+			default:
+				break
+			}
+		}
+		// Save an ack for the admin message log for each admin message response received as we stopped sending acks if there is also a response to reduce airtime.
+		self.adminResponseAck(packet: packet)
 	}
 
 	private func adminResponseAck (packet: MeshPacket) {
@@ -1496,6 +1684,14 @@ actor MeshPackets {
 		}
 	}
 
+	/// Whether a routing ack or error may change a direct message's delivery state: it comes from
+	/// the recipient, or from the connected radio itself (not just carrying its number).
+	nonisolated static func routingMayUpdateDirectMessage(_ packet: MeshPacket, recipient: Int64, connectedNodeNum: Int64) -> Bool {
+		let from = Int64(packet.from)
+		if from == recipient { return true }
+		return from == connectedNodeNum && madeOnConnectedRadio(packet)
+	}
+
 	func routingPacket (packet: MeshPacket, connectedNodeNum: Int64) {
 		if let routingMessage = try? Routing(serializedBytes: packet.decoded.payload) {
 
@@ -1511,9 +1707,23 @@ actor MeshPackets {
 			do {
 				let fetchedMessage = try modelContext.fetch(fetchDescriptor)
 				if fetchedMessage.count > 0 {
-					if fetchedMessage[0].toUser != nil {
+					if let recipient = fetchedMessage[0].toUser {
+						// Packet ids travel in the clear, so anyone can answer one. For a direct
+						// message only two senders count: the recipient (their ack or error) and the
+						// connected radio (its own "sent" ack and local errors, sent to itself, and
+						// made on the radio rather than heard over the air under our number).
+						// This only stops a third number: routing replies aren't encrypted to us, so
+						// one that copies the recipient's number in `from` still counts.
+						guard MeshPackets.routingMayUpdateDirectMessage(
+							packet,
+							recipient: recipient.num,
+							connectedNodeNum: connectedNodeNum
+						) else {
+							Logger.mesh.warning("🕸️ Ignoring a routing reply for message \(packet.decoded.requestID, privacy: .public) from \(packet.from.toHex(), privacy: .public), which is neither the recipient nor this radio")
+							return
+						}
 						// Real ACK from DM Recipient
-						if packet.to != packet.from {
+						if Int64(packet.from) == recipient.num && packet.to != packet.from {
 							fetchedMessage[0].realACK = true
 						}
 					}
@@ -1851,6 +2061,24 @@ actor MeshPackets {
 		critical: Bool,
 		replyMessageId: Int64? = nil
 	) -> Notification {
+		if message.unconfirmedSender {
+			// Nothing here may present the message as theirs: a neutral title, the claimed name
+			// in the text, and no sender intent (which would show their name and photo instead).
+			let claimedName = message.fromUser?.longName ?? "Unknown".localized
+			return Notification(
+				id: ("notification.id.\(message.messageId)"),
+				title: String(localized: "Unverified message", comment: "Notification title for a direct message whose sender could not be confirmed"),
+				subtitle: "",
+				content: String(localized: "Claims to be \(claimedName): \(content)", comment: "Notification text for a direct message whose sender could not be confirmed. First value is the name the sender claims, second is the message"),
+				target: "messages",
+				path: path,
+				messageId: message.messageId,
+				replyMessageId: replyMessageId ?? message.messageId,
+				channel: message.channel,
+				userNum: userNum,
+				critical: critical
+			)
+		}
 		var notification = Notification(
 			id: ("notification.id.\(message.messageId)"),
 			title: "\(message.fromUser?.longName ?? "Unknown".localized)",
@@ -1868,6 +2096,18 @@ actor MeshPackets {
 		notification.senderIntent = CarPlayIntentDonation.incomingMessageIntent(from: message)
 		#endif
 		return notification
+	}
+
+	/// A direct message to the connected node that arrived without encryption from a node whose
+	/// public key we hold. Its radio would have encrypted it to us, so the sender cannot be
+	/// confirmed. The message is kept (their radio may have lost our key) but marked.
+	nonisolated static func isUnconfirmedDirectMessage(packet: MeshPacket, senderKey: Data?, connectedNode: Int64, isBroadcast: Bool) -> Bool {
+		guard !isBroadcast,
+			  Int64(packet.to) == connectedNode,
+			  Int64(packet.from) != connectedNode,
+			  !packet.pkiEncrypted,
+			  let senderKey, !senderKey.isEmpty else { return false }
+		return true
 	}
 
 	func textMessageAppPacket(
@@ -1933,7 +2173,7 @@ actor MeshPackets {
 				} else {
 					messageDetail = "(DM)"
 				}
-				Logger.mesh.info("\(messageLabel, privacy: .public) packet received from \(packet.from.toHex(), privacy: .public) — \(messageDetail, privacy: .public)")
+				Logger.mesh.info("\(messageLabel, privacy: .public) packet received from \(packet.from.toHex(), privacy: .public) — \(messageDetail, privacy: .private)")
 				let toNum = Int64(packet.to)
 				let fromNum = Int64(packet.from)
 				let fetchDescriptor = FetchDescriptor<UserEntity>(predicate: #Predicate { $0.num == toNum || $0.num == fromNum })
@@ -1948,11 +2188,24 @@ actor MeshPackets {
 					// A replay stores under the message it replays, so a second replay — and a
 					// replay of something already received live — lands on this row instead of
 					// inserting another one.
+					// Packet ids are only unique per sender, though, and travel in the clear. A row
+					// holding this id from someone else is not this message: matching on the id alone
+					// let anyone who heard an id send their own packet with it first and have the real
+					// one dropped. The second sender's message is kept under an id of its own.
 					let packetId = Int64(storeForwardOriginalId != 0 ? storeForwardOriginalId : packet.id)
-					let existingDescriptor = FetchDescriptor<MessageEntity>(predicate: #Predicate { $0.messageId == packetId })
-					if let existing = try? modelContext.fetch(existingDescriptor), !existing.isEmpty {
+					let collisionId = MessageEntity.collisionMessageId(packetId: packetId, from: Int64(packet.from))
+					let existingDescriptor = FetchDescriptor<MessageEntity>(predicate: #Predicate { $0.messageId == packetId || $0.messageId == collisionId })
+					let existing = (try? modelContext.fetch(existingDescriptor)) ?? []
+					guard let storedMessageId = MessageEntity.receivedMessageStorageId(
+						packetId: packetId,
+						from: Int64(packet.from),
+						stored: existing.map { (messageId: $0.messageId, senderNum: $0.fromUser?.num) }
+					) else {
 						Logger.data.debug("Skipping duplicate text message, messageId \(packetId, privacy: .public) already stored")
 						return
+					}
+					if storedMessageId != packetId {
+						Logger.data.warning("💬 Message id \(packetId, privacy: .public) from \(packet.from.toHex(), privacy: .public) is already used by another sender's message; keeping both")
 					}
 
 					// Self-originated: the radio echoes our own transmissions back to the phone.
@@ -1964,7 +2217,7 @@ actor MeshPackets {
 
 					let newMessage = MessageEntity()
 					modelContext.insert(newMessage)
-					newMessage.messageId = packetId
+					newMessage.messageId = storedMessageId
 					if packet.rxTime > 0 {
 						newMessage.messageTimestamp = Int32(bitPattern: packet.rxTime)
 					} else {
@@ -2024,6 +2277,12 @@ actor MeshPackets {
 							newMessage.pkiEncrypted = true
 							newMessage.publicKey = packet.publicKey
 						}
+						newMessage.unconfirmedSender = MeshPackets.isUnconfirmedDirectMessage(
+							packet: packet,
+							senderKey: newMessage.fromUser?.publicKey,
+							connectedNode: connectedNode,
+							isBroadcast: isBroadcastMessage
+						)
 
 						/// Check for key mismatch
 						if let nodeKey = newMessage.fromUser?.publicKey {
@@ -2114,8 +2373,15 @@ actor MeshPackets {
 					if messageSaved {
 						// Donate to SiriKit so the message appears in CarPlay Messages
 						// (CarPlay is iPhone-only, so skip on Mac Catalyst).
+						// An unconfirmed sender is not donated here. The other places that could present
+						// it as theirs leave it out too: CarPlay's donateLatestIncomingDM and
+						// donateUnreadMessages, Siri's message search, and makeMessageNotification,
+						// which posts a neutral notification instead. The Chats list and the Expert
+						// Mode message list preview it as "Unverified message".
 						#if os(iOS) && !targetEnvironment(macCatalyst)
-						CarPlayIntentDonation.donateReceivedMessage(newMessage)
+						if !newMessage.unconfirmedSender {
+							CarPlayIntentDonation.donateReceivedMessage(newMessage)
+						}
 						#endif
 
 						// Let the message lists and unread-displaying surfaces refresh. The message
@@ -2178,7 +2444,7 @@ actor MeshPackets {
 									let scheduler = notificationScheduler
 									Task {@MainActor in
 										scheduler([notification])
-										Logger.services.debug("iOS Notification Scheduled for direct message from \(senderName, privacy: .public)")
+										Logger.services.debug("iOS Notification Scheduled for direct message from \(senderName, privacy: .private)")
 									}
 								}
 							}
@@ -2281,7 +2547,7 @@ actor MeshPackets {
 			}
 			return parts.isEmpty ? "" : " — " + parts.joined(separator: " ")
 		} ?? ""
-		Logger.mesh.info("[Waypoint] packet received from \(packet.from.toHex(), privacy: .public)\(waypointDetail, privacy: .public)")
+		Logger.mesh.info("[Waypoint] packet received from \(packet.from.toHex(), privacy: .public)\(waypointDetail, privacy: .private)")
 
 		do {
 			if let waypointMessage = try? Waypoint(serializedBytes: packet.decoded.payload) {

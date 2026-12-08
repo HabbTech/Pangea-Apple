@@ -26,6 +26,7 @@ enum NodeRenumber {
 		do {
 			try rewrite(from: oldNum, to: newNum, in: context)
 			try context.save()
+			RadioSecretStore.shared.move(from: oldNum, to: newNum)
 			Logger.data.info("💾 [Database] Renumbered \(oldNum.toHex(), privacy: .public) to \(newNum.toHex(), privacy: .public)")
 			return true
 		} catch {

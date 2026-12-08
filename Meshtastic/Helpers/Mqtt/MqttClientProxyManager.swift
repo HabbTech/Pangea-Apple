@@ -67,7 +67,7 @@ class MqttClientProxyManager {
 			let nameRaw = channel.name ?? ""
 			let downlink = channel.downlinkEnabled
 			guard downlink else {
-				Logger.mqtt.info("📲 [MQTT]   ch[\(idx, privacy: .public)] role=\(role, privacy: .public) name='\(nameRaw, privacy: .public)' — skip (downlink disabled)")
+				Logger.mqtt.info("📲 [MQTT]   ch[\(idx, privacy: .public)] role=\(role, privacy: .public) name='\(nameRaw, privacy: .private)' — skip (downlink disabled)")
 				continue
 			}
 			let channelName: String
@@ -83,7 +83,7 @@ class MqttClientProxyManager {
 					continue
 				}
 				channelName = derivedName
-				Logger.mqtt.info("📲 [MQTT]   ch[\(idx, privacy: .public)] role=primary name='' → derived '\(channelName, privacy: .public)' from modem preset \(node.loRaConfig?.modemPreset ?? 0, privacy: .public)")
+				Logger.mqtt.info("📲 [MQTT]   ch[\(idx, privacy: .public)] role=primary name='' → derived '\(channelName, privacy: .private)' from modem preset \(node.loRaConfig?.modemPreset ?? 0, privacy: .public)")
 			} else {
 				Logger.mqtt.info("📲 [MQTT]   ch[\(idx, privacy: .public)] role=\(role, privacy: .public) name='' — skip (no name, not primary)")
 				continue
@@ -121,12 +121,13 @@ class MqttClientProxyManager {
 			// MITM the broker connection to capture credentials or inject spoofed downlinks.
 			mqttClient.allowUntrustCACertificate = false
 			mqttClient.username =  node.mqttConfig?.username
-			mqttClient.password = node.mqttConfig?.password
+			let password = node.mqttConfig?.radioMqttPassword()
+			mqttClient.password = password
 			// Credentials on a non-TLS connection are transmitted in cleartext in the MQTT
 			// CONNECT packet. We warn rather than block, since local plaintext brokers are a
 			// legitimate Meshtastic setup; a hard "require TLS for credentials" policy is left
 			// as a product decision.
-			if useSsl == false, (node.mqttConfig?.username?.isEmpty == false || node.mqttConfig?.password?.isEmpty == false) {
+			if useSsl == false, (node.mqttConfig?.username?.isEmpty == false || password?.isEmpty == false) {
 				Logger.mqtt.warning("📲 [MQTT] Sending credentials over a non-TLS connection to \(host, privacy: .public):\(port, privacy: .public) — username/password are in cleartext on the wire.")
 			}
 			mqttClient.keepAlive = 60

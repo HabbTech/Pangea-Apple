@@ -303,7 +303,7 @@ final class PMTilesExtractor {
 		} else {
 			return []
 		}
-		let decompressed = compression == .gzip ? (PMTilesArchive.gunzip(raw) ?? raw) : raw
+		let decompressed = compression == .gzip ? (PMTilesArchive.gunzip(raw, limit: PMTilesArchive.maxDirectoryBytes) ?? raw) : raw
 		let entries = PMTilesArchive.deserializeDirectory(decompressed)
 		leafCache[offset] = entries
 		return entries

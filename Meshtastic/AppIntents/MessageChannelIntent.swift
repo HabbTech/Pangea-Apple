@@ -10,6 +10,9 @@ import AppIntents
 
 struct MessageChannelIntent: AppIntent {
 	static let title: LocalizedStringResource = "Send a Group Message"
+	// Allowed from a locked phone on purpose, as with Messages, so Siri and CarPlay
+	// can send. It only sends a message; nothing on the radio changes.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
 	static let description: IntentDescription = "Send a message to a certain meshtastic channel"
 

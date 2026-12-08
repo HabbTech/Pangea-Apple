@@ -12,7 +12,11 @@ import OSLog
 import MeshtasticProtobufs
 
 enum CertificateImportType {
-	case p12
+	/// A server identity from the user's own CA.
+	case serverP12
+	/// A client identity from the user's own CA, for the data package.
+	case clientP12
+	/// CA certificates whose clients are accepted.
 	case pem
 }
 
@@ -25,12 +29,14 @@ struct TAKServerConfig: View {
 	private var channels: [ChannelEntity]
 
 	@StateObject private var takServer = TAKServerManager.shared
+	@AppStorage("expertModeEnabled") private var expertModeEnabled = false
 	@Environment(\.dismiss) private var dismiss
 	@State private var showingFileImporter = false
-	@State private var importType: CertificateImportType = .p12
+	@State private var importType: CertificateImportType = .serverP12
 	@State private var p12Password = ""
 	@State private var showingPasswordPrompt = false
 	@State private var pendingP12Data: Data?
+	@State private var pendingP12Type: CertificateImportType = .serverP12
 	@State private var importError: String?
 	@State private var showingImportError = false
 	@State private var showingFileExporter = false
@@ -41,10 +47,28 @@ struct TAKServerConfig: View {
 	@State private var showShareChannelsAlert = false
 	@State private var connectedNode: NodeInfoEntity?
 	@State private var isWarningExpanded = true
+	@State private var certificateStatus: TAKCertificateManager.Status?
+	@State private var showingResetConfirmation = false
+	@State private var isWorkingOnCertificates = false
+	@State private var isPreparingPackage = false
 
 	private let certManager = TAKCertificateManager.shared
 
 	var body: some View {
+		// TAK is for teams, so it's part of Expert Mode; a link can still land here without it.
+		if expertModeEnabled {
+			serverForm
+		} else {
+			Form {
+				Section {
+					Text("TAK is part of Expert Mode. To use it, turn on Expert Mode in Settings → App Settings.")
+				}
+			}
+			.navigationTitle("TAK Server")
+		}
+	}
+
+	private var serverForm: some View {
 		Form {
 			if !takServer.primaryChannelIssues.isEmpty {
 				primaryChannelWarningSection
@@ -61,6 +85,11 @@ struct TAKServerConfig: View {
 			if let nodeNum = accessoryManager.activeDeviceNum {
 				connectedNode = getNodeInfo(id: nodeNum, context: context)
 			}
+			refreshCertificateStatus()
+		}
+		.onChange(of: takServer.isRunning) { _, _ in
+			// The first start makes the certificates.
+			refreshCertificateStatus()
 		}
 		.alert("Fix Primary Channel?", isPresented: $showingFixWarning) {
 			Button("Cancel", role: .cancel) {}
@@ -70,14 +99,22 @@ struct TAKServerConfig: View {
 		} message: {
 			Text("This will change your primary channel to:\n• Name: TAK\n• Encryption: New 256-bit AES key\n• LoRa preset: Short Fast (recommended for TAK)\n\nThis is required for TAK Server to work properly. Any existing channel sharing links will become invalid.")
 		}
+		.alert("Reset TAK Certificates?", isPresented: $showingResetConfirmation) {
+			Button("Cancel", role: .cancel) {}
+			Button("Reset", role: .destructive) {
+				resetCertificates()
+			}
+		} message: {
+			Text("Pangea makes a new certificate authority, server and client certificate, and removes any certificates you imported. TAK apps set up with an earlier data package can't connect until you give them the new one.")
+		}
 		.fileImporter(
 			isPresented: $showingFileImporter,
-			allowedContentTypes: importType == .p12 ? [UTType(filenameExtension: "p12") ?? .pkcs12, .pkcs12] : [UTType(filenameExtension: "pem") ?? .plainText],
+			allowedContentTypes: importType == .pem ? [UTType(filenameExtension: "pem") ?? .plainText] : [UTType(filenameExtension: "p12") ?? .pkcs12, .pkcs12],
 			allowsMultipleSelection: false
 		) { result in
 			switch importType {
-			case .p12:
-				handleP12Import(result)
+			case .serverP12, .clientP12:
+				handleP12Import(result, type: importType)
 			case .pem:
 				handlePEMImport(result)
 			}
@@ -97,7 +134,7 @@ struct TAKServerConfig: View {
 		.alert("Import Error", isPresented: $showingImportError) {
 			Button("OK", role: .cancel) {}
 		} message: {
-			Text(importError ?? "Unknown error")
+			Text(importError ?? String(localized: "Unknown error"))
 		}
 		.alert("Channel Fixed!", isPresented: $showShareChannelsAlert) {
 			Button("Share with TAK Buddies") {
@@ -110,22 +147,11 @@ struct TAKServerConfig: View {
 		.fileExporter(
 			isPresented: $showingFileExporter,
 			document: dataPackageURL.map { ZipDocument(url: $0) },
-			contentType: .zip,
-			defaultFilename: "Meshtastic_TAK_Server.zip"
-		) { result in
-			switch result {
-			case .success(let url):
-				Logger.tak.info("Data package saved to: \(url.path)")
-			case .failure(let error):
-				importError = "Failed to save: \(error.localizedDescription)"
-				showingImportError = true
-			}
-			// Clean up the source file
-			if let sourceURL = dataPackageURL {
-				try? FileManager.default.removeItem(at: sourceURL)
-			}
-			dataPackageURL = nil
-		}
+			contentTypes: [.zip],
+			defaultFilename: TAKDataPackageGenerator.fileName,
+			onCompletion: dataPackageSaved,
+			onCancellation: discardDataPackage
+		)
 		.navigationDestination(isPresented: $showShareChannels) {
 			if let node = connectedNode {
 				ShareChannels(node: node)
@@ -309,40 +335,63 @@ struct TAKServerConfig: View {
 
 	private var certificatesSection: some View {
 		Section {
-			// Server Certificate
-			VStack(alignment: .leading, spacing: 8) {
-				HStack {
-					Label("Server Certificate", systemImage: "key.fill")
-					Spacer()
-					if certManager.hasServerCertificate() {
-						Image(systemName: "checkmark.circle.fill")
-							.foregroundColor(.green)
-					} else {
-						Image(systemName: "xmark.circle.fill")
-							.foregroundColor(.red)
+			if takServer.certificatesRenewed {
+				Label("Pangea made new TAK certificates in place of ones that were about to expire or weren't valid yet. Download the new data package below and import it in iTAK; the old one no longer connects.", systemImage: "exclamationmark.triangle.fill")
+					.font(.caption)
+					.foregroundColor(.orange)
+			}
+			// This install's own set
+			VStack(alignment: .leading, spacing: 4) {
+				Label("Pangea Certificates", systemImage: "key.fill")
+				if let made = certificateStatus?.generatedAt, let expires = certificateStatus?.expiresAt {
+					Text("Made on this device \(made.formatted(date: .abbreviated, time: .omitted)). Valid until \(expires.formatted(date: .abbreviated, time: .omitted)).")
+						.font(.caption)
+						.foregroundColor(.secondary)
+					if made.addingTimeInterval(-TAKCertificateFactory.backdate) > Date() {
+						Text("These aren't valid yet: the clock was ahead when they were made. Pangea makes new ones when the server next starts, when you open Pangea while it runs, or when you download the data package. Then import the new data package in iTAK.")
+							.font(.caption)
+							.foregroundColor(.orange)
+					} else if expires <= Date().addingTimeInterval(TAKCertificateManager.renewalMargin) {
+						Text("These expire soon. Pangea makes new ones when the server next starts, when you open Pangea while it runs, or when you download the data package. Then import the new data package in iTAK.")
+							.font(.caption)
+							.foregroundColor(.orange)
 					}
+				} else {
+					Text("Made on this device the first time the server starts.")
+						.font(.caption)
+						.foregroundColor(.secondary)
 				}
+			}
+			.padding(.vertical, 4)
 
-				if let certInfo = certManager.getServerCertificateInfo() {
-					Text(certInfo)
+			// Server certificate
+			VStack(alignment: .leading, spacing: 8) {
+				Label("Server Certificate", systemImage: "server.rack")
+				if let custom = certificateStatus?.customServer {
+					Text("Imported: \(custom)")
+						.font(.caption)
+						.foregroundColor(.secondary)
+				} else {
+					Text("Pangea's, made on this device")
 						.font(.caption)
 						.foregroundColor(.secondary)
 				}
 
 				HStack {
 					Button {
-						importType = .p12
+						importType = .serverP12
 						showingFileImporter = true
 					} label: {
-						Text("Import Custom .p12")
+						Text("Import Server .p12")
 					}
 					.buttonStyle(.bordered)
 
-					if certManager.hasCustomServerCertificate() {
+					if certificateStatus?.customServer != nil {
 						Button {
-							certManager.resetToDefaultServerCertificate()
+							certManager.removeCustomServerCertificate()
+							certificatesChanged()
 						} label: {
-							Text("Reset to Default")
+							Text("Use Pangea's")
 						}
 						.buttonStyle(.bordered)
 					}
@@ -350,27 +399,32 @@ struct TAKServerConfig: View {
 			}
 			.padding(.vertical, 4)
 
-			// Client CA Certificate
+			// Which TAK apps are accepted
 			VStack(alignment: .leading, spacing: 8) {
-				HStack {
-					Label("Client CA Certificate", systemImage: "person.badge.shield.checkmark")
-					Spacer()
-					if certManager.hasClientCACertificate() {
-						Image(systemName: "checkmark.circle.fill")
-							.foregroundColor(.green)
-					} else {
-						Image(systemName: "xmark.circle.fill")
-							.foregroundColor(.red)
-					}
-				}
-
-				let caInfo = certManager.getClientCACertificateInfo()
-				if !caInfo.isEmpty {
-					ForEach(caInfo, id: \.self) { info in
+				Label("Accepted Clients", systemImage: "person.badge.shield.checkmark")
+				let importedCAs = certificateStatus?.importedCAs ?? []
+				if importedCAs.isEmpty {
+					Text("TAK apps set up with this device's data package")
+						.font(.caption)
+						.foregroundColor(.secondary)
+				} else {
+					ForEach(importedCAs, id: \.self) { info in
 						Text(info)
 							.font(.caption)
 							.foregroundColor(.secondary)
 					}
+					Text("Only clients signed by these CAs can connect. The client certificate in Pangea's data package no longer works.")
+						.font(.caption)
+						.foregroundColor(.orange)
+					Group {
+						if certificateStatus?.hasCustomClient == true {
+							Text("Data packages carry your imported client .p12.")
+						} else {
+							Text("Import a client .p12 signed by your CA to put in data packages.")
+						}
+					}
+					.font(.caption)
+					.foregroundColor(.secondary)
 				}
 
 				HStack {
@@ -378,13 +432,27 @@ struct TAKServerConfig: View {
 						importType = .pem
 						showingFileImporter = true
 					} label: {
-						Text(certManager.hasClientCACertificate() ? "Add CA" : "Import .pem")
+						if importedCAs.isEmpty {
+							Text("Import CA .pem")
+						} else {
+							Text("Add CA")
+						}
 					}
 					.buttonStyle(.bordered)
 
-					if certManager.hasClientCACertificate() {
+					if !importedCAs.isEmpty {
+						Button {
+							importType = .clientP12
+							showingFileImporter = true
+						} label: {
+							Text("Import Client .p12")
+						}
+						.buttonStyle(.bordered)
+
 						Button(role: .destructive) {
 							certManager.deleteClientCACertificates()
+							certManager.deleteCustomClientP12()
+							certificatesChanged()
 						} label: {
 							Text("Delete All")
 						}
@@ -394,21 +462,16 @@ struct TAKServerConfig: View {
 			}
 			.padding(.vertical, 4)
 
-			// Reset to bundled defaults
-			Button {
-				certManager.reloadBundledCertificates()
-				if takServer.isRunning {
-					Task {
-						try? await takServer.restart()
-					}
-				}
+			Button(role: .destructive) {
+				showingResetConfirmation = true
 			} label: {
-				Label("Reload Bundled Certificates", systemImage: "arrow.triangle.2.circlepath")
+				Label("Reset TAK Certificates", systemImage: "arrow.triangle.2.circlepath")
 			}
+			.disabled(isWorkingOnCertificates)
 		} header: {
 			Text("TLS Certificates")
 		} footer: {
-			Text("A default self-signed certificate is included for localhost connections. Import a custom .p12 if needed. Client CA (.pem) validates connecting TAK clients.")
+			Text("Pangea makes its own certificate authority, server and client certificates on this device. They're kept in this device's keychain and never leave it, except in a data package you save. Only TAK apps set up with that data package can connect. Reset TAK Certificates makes new ones; TAK apps then need the new data package.")
 		}
 	}
 
@@ -419,12 +482,19 @@ struct TAKServerConfig: View {
 			Button {
 				generateAndShareDataPackage()
 			} label: {
-				Label("Download TAK Server Data Package", systemImage: "arrow.down.doc.fill")
+				HStack {
+					Label("Download TAK Server Data Package", systemImage: "arrow.down.doc.fill")
+					if isPreparingPackage {
+						Spacer()
+						ProgressView()
+					}
+				}
 			}
+			.disabled(isPreparingPackage)
 		} header: {
 			Text("Client Configuration")
 		} footer: {
-			Text("Generate a data package (.zip) to configure TAK clients to connect to this server.")
+			Text("Save the .zip, then import it in iTAK on this device. It points iTAK at 127.0.0.1:8089 and carries the CA, a client certificate and its password. Anyone with the file can connect to this server, so don't send it to anyone.")
 		}
 	}
 
@@ -442,15 +512,50 @@ struct TAKServerConfig: View {
 		}
 	}
 
+	// MARK: - Certificates
+
+	private func refreshCertificateStatus() {
+		certificateStatus = certManager.status()
+	}
+
+	/// After an import or removal: a running server picks up the change.
+	private func certificatesChanged() {
+		refreshCertificateStatus()
+		Task {
+			await takServer.restartIfRunning()
+		}
+	}
+
+	private func resetCertificates() {
+		isWorkingOnCertificates = true
+		let manager = certManager
+		// Clear App Data meanwhile throws the new set away rather than keeping it.
+		let eraseCount = manager.eraseCount
+		Task {
+			do {
+				// Three new RSA keys: off the main thread.
+				try await Task.detached(priority: .userInitiated) {
+					try manager.resetCertificates(eraseCount: eraseCount)
+				}.value
+			} catch {
+				importError = error.localizedDescription
+				showingImportError = true
+			}
+			await takServer.restartIfRunning()
+			refreshCertificateStatus()
+			isWorkingOnCertificates = false
+		}
+	}
+
 	// MARK: - Import Handlers
 
-	private func handleP12Import(_ result: Result<[URL], Error>) {
+	private func handleP12Import(_ result: Result<[URL], Error>, type: CertificateImportType) {
 		switch result {
 		case .success(let urls):
 			guard let url = urls.first else { return }
 
 			guard url.startAccessingSecurityScopedResource() else {
-				importError = "Cannot access file"
+				importError = String(localized: "Couldn't open the file.")
 				showingImportError = true
 				return
 			}
@@ -458,10 +563,11 @@ struct TAKServerConfig: View {
 
 			do {
 				pendingP12Data = try Data(contentsOf: url)
+				pendingP12Type = type
 				p12Password = ""
 				showingPasswordPrompt = true
 			} catch {
-				importError = "Failed to read file: \(error.localizedDescription)"
+				importError = String(localized: "Couldn't read the file: \(error.localizedDescription)")
 				showingImportError = true
 			}
 
@@ -475,11 +581,17 @@ struct TAKServerConfig: View {
 		guard let data = pendingP12Data else { return }
 
 		do {
-			_ = try certManager.importServerIdentity(from: data, password: p12Password)
-			Logger.tak.info("Server certificate imported successfully")
+			switch pendingP12Type {
+			case .clientP12:
+				try certManager.importCustomClientP12(data: data, password: p12Password)
+			default:
+				try certManager.importServerIdentity(from: data, password: p12Password)
+			}
+			certificatesChanged()
 		} catch {
 			importError = error.localizedDescription
 			showingImportError = true
+			refreshCertificateStatus()
 		}
 
 		p12Password = ""
@@ -492,7 +604,7 @@ struct TAKServerConfig: View {
 			guard let url = urls.first else { return }
 
 			guard url.startAccessingSecurityScopedResource() else {
-				importError = "Cannot access file"
+				importError = String(localized: "Couldn't open the file.")
 				showingImportError = true
 				return
 			}
@@ -500,11 +612,12 @@ struct TAKServerConfig: View {
 
 			do {
 				let data = try Data(contentsOf: url)
-				_ = try certManager.importClientCACertificate(from: data)
-				Logger.tak.info("Client CA certificate imported successfully")
+				try certManager.importClientCACertificate(from: data)
+				certificatesChanged()
 			} catch {
 				importError = error.localizedDescription
 				showingImportError = true
+				refreshCertificateStatus()
 			}
 
 		case .failure(let error):
@@ -523,7 +636,7 @@ struct TAKServerConfig: View {
 					takServer.userReadOnlyMode = false
 					showShareChannelsAlert = true
 				} else {
-					importError = "Failed to fix primary channel. Make sure you are connected to a device."
+					importError = String(localized: "Couldn't fix the primary channel. Make sure your radio is connected.")
 					showingImportError = true
 				}
 			}
@@ -533,18 +646,46 @@ struct TAKServerConfig: View {
 	// MARK: - Data Package Generation
 
 	private func generateAndShareDataPackage() {
-		guard let url = TAKDataPackageGenerator.shared.generateDataPackage(
-			port: TAKServerManager.defaultTLSPort,
-			useTLS: true,
-			description: "Pangea TAK Server"
-		) else {
-			importError = "Failed to generate data package"
-			showingImportError = true
-			return
+		isPreparingPackage = true
+		let manager = certManager
+		Task {
+			do {
+				// Before the server's first start there are no certificates yet, and ones due for
+				// renewal are made again (with the same notice as the server gives).
+				try await takServer.ensureCertificatesForDataPackage(certificates: manager)
+				dataPackageURL = try TAKDataPackageGenerator.shared.generateDataPackage(certificates: manager)
+				refreshCertificateStatus()
+				showingFileExporter = true
+			} catch {
+				importError = error.localizedDescription
+				showingImportError = true
+			}
+			isPreparingPackage = false
 		}
+	}
 
-		dataPackageURL = url
-		showingFileExporter = true
+	private func dataPackageSaved(_ result: Result<URL, Error>) {
+		switch result {
+		case .success(let url):
+			Logger.tak.info("Data package saved to: \(url.path)")
+			takServer.dataPackageWasSaved()
+		case .failure(let error as CocoaError) where error.code == .userCancelled:
+			// Cancelling isn't an error.
+			break
+		case .failure(let error):
+			importError = String(localized: "Couldn't save the data package: \(error.localizedDescription)")
+			showingImportError = true
+		}
+		discardDataPackage()
+	}
+
+	/// The package holds a client key and its password: don't leave a copy behind, whether it
+	/// was saved or not.
+	private func discardDataPackage() {
+		if let sourceURL = dataPackageURL {
+			try? FileManager.default.removeItem(at: sourceURL)
+		}
+		dataPackageURL = nil
 	}
 }
 
@@ -719,15 +860,15 @@ struct TAKIdentitySection: View {
 		// "Not connected" was misleading — these failures mean the node
 		// metadata isn't yet populated in SwiftData even though the link is up.
 		guard let connectedNode = getNodeInfo(id: accessoryManager.activeDeviceNum ?? -1, context: context) else {
-			saveError = "Local node info unavailable — try reconnecting."
+			saveError = String(localized: "Your radio's details haven't loaded yet. Try reconnecting.")
 			return
 		}
 		guard let fromUser = connectedNode.user else {
-			saveError = "Local node has no user record yet."
+			saveError = String(localized: "Your radio hasn't sent its user details yet.")
 			return
 		}
 		guard let toUser = node?.user else {
-			saveError = "Target node has no user record yet."
+			saveError = String(localized: "This node hasn't sent its user details yet.")
 			return
 		}
 

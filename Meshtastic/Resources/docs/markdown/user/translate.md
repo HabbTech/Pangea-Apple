@@ -10,15 +10,13 @@ nav_order: 14
 
 On devices running iOS 26 or later, the in-app documentation is automatically translated into your device language when you open **Help & Documentation**.
 
-**Here's how it works:** The very first person to use a particular language + app version combination translates all pages on-device and automatically contributes their translations back to the community. Every user after them gets those translations instantly — no waiting for on-device translation.
+**Here's how it works:** Your device translates the pages itself. Pangea doesn't download translated pages or upload anything.
 
 1. You open **Help & Documentation** in a non-English language.
-2. If community translations already exist for your language and app version, they're downloaded instantly.
-3. If not, Apple's Translation framework translates every page on-device (~10 seconds per page).
-4. Your translations are anonymously uploaded to the [meshtastic/translations](https://github.com/meshtastic/translations) repository.
-5. The next user in your language gets instant translated docs from the community cache.
+2. Apple's Translation framework translates every page on-device (~10 seconds per page). If your language isn't on the device yet, you're asked to download it.
+3. Translations stay on your device.
 
-No sign-up, no manual work — it just happens in the background while you use the app. You can disable this by toggling off **Participate in Distributed Translations** in App Settings.
+No sign-up, no manual work — it just happens in the background while you use the app.
 
 > **Tip — English users**
 > If your device language is English, no translation occurs and the bundled English documentation is displayed directly.
@@ -28,16 +26,6 @@ No sign-up, no manual work — it just happens in the background while you use t
 ## Contributing app translations
 
 Contributing translations helps make Meshtastic accessible to a wider audience. Native speakers can review machine-translated strings for their language directly in Xcode — look for strings marked **Needs Review** and improve anything that sounds unnatural. If you have a Mac with Apple Silicon, you can also run a script that uses on-device Apple Intelligence to generate any missing translations for your language and automatically open a pull request.
-
-### Review machine translations
-
-All on-device translations are uploaded to the [meshtastic/translations](https://github.com/meshtastic/translations) repository. They're a great starting point, but machine translations aren't perfect! If you're a native speaker and spot something that could be improved:
-
-1. Browse to your language + app version at [apple-apps/](https://github.com/meshtastic/translations/tree/main/apple-apps)
-2. Edit the `.md` file directly on GitHub
-3. Submit a pull request
-
-Your improvements will be served to every user of that language going forward — no coding required.
 
 ---
 

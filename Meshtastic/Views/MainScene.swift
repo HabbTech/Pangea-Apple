@@ -2,6 +2,7 @@ import OSLog
 import SwiftData
 import SwiftUI
 import TipKit
+import UIKit
 
 /// One main window. Owns that window's navigation. The database, the radio,
 /// and the badge stay on `AppState` and are shared with every other window.
@@ -17,6 +18,11 @@ struct MainScene: View {
 	@State private var saveChannelLink: SaveChannelLinkData?
 	@State private var pendingContact: PendingContact?
 	@State private var routerToken: UUID?
+	/// The map file the "Add this map?" alert is asking about, and the import failure it's
+	/// showing. The router keeps both until they're answered; these are only what's on screen.
+	@State private var shownMapFile: URL?
+	@State private var shownMapImportFailure: Router.MapImportFailure?
+	@State private var hostWindow = WindowReference()
 
 	/// TipKit configuration must run once per process. This view stays mounted
 	/// across node switches; the flag is a backstop if a window is recreated.
@@ -24,6 +30,7 @@ struct MainScene: View {
 
 	var body: some View {
 		sceneContent
+			.background(WindowReader(reference: hostWindow))
 			// Pangea: above the reset gate below, so clearing the old radio's chats while pairing
 			// a different one (which unmounts the store-bound tree) doesn't close the sheet before
 			// its name/region step. Nothing in it reads the store through SwiftUI, so it needs no
@@ -56,6 +63,47 @@ struct MainScene: View {
 			.onOpenURL { url in
 				Logger.mesh.debug("URL received")
 				dispatchIncomingURL(url, fromActivity: false)
+			}
+			// Pangea: a map file opened from outside the app is kept only after a yes. Only its
+			// buttons answer: closed any other way, it's asked again (`showMapAlertsWhenFree`).
+			.alert(
+				shownMapFile.map { OfflineMapImportValidator.format(for: $0) == nil } == true
+					? LocalizedStringKey("Add this map overlay?")
+					: LocalizedStringKey("Add this offline map?"),
+				isPresented: Binding(
+					get: { shownMapFile != nil },
+					set: { if !$0 { shownMapFile = nil } }
+				),
+				presenting: shownMapFile
+			) { url in
+				Button("Add Map") {
+					router.confirmMapFile(url)
+				}
+				Button("Cancel", role: .cancel) {
+					router.declineMapFile(url)
+				}
+			} message: { url in
+				Text("\"\(url.deletingPathExtension().lastPathComponent)\" will be saved on this device and shown on the map. Only add maps from people you trust.")
+			}
+			// Pangea: and if it couldn't be added, the same alert the in-app importers show.
+			.alert(
+				shownMapImportFailure?.isOfflineMap == false
+					? LocalizedStringKey("Upload Error")
+					: LocalizedStringKey("Couldn’t Import Offline Map"),
+				isPresented: Binding(
+					get: { shownMapImportFailure != nil },
+					set: { if !$0 { shownMapImportFailure = nil } }
+				),
+				presenting: shownMapImportFailure
+			) { _ in
+				Button("OK", role: .cancel) {
+					router.mapImportFailure = nil
+				}
+			} message: { failure in
+				Text(failure.message)
+			}
+			.task(id: router.pendingMapFile != nil || router.mapImportFailure != nil) {
+				await showMapAlertsWhenFree()
 			}
 			.onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
 				Logger.mesh.debug("Browsing web user activity received")
@@ -170,6 +218,25 @@ struct MainScene: View {
 		dispatchIncomingURL(url, fromActivity: false)
 	}
 
+	/// Pangea: shows the question about a map file opened from outside, or why it couldn't be
+	/// added, once nothing else is up in this window and setup is done, and again if something
+	/// closed it before it was answered. An alert from here closes whatever sheet or cover is
+	/// up below it (setup, the Lockdown and Firmware gates, Pair Radio, a message being
+	/// written), and the gates don't come back on their own.
+	private func showMapAlertsWhenFree() async {
+		while router.pendingMapFile != nil || router.mapImportFailure != nil {
+			// Also lets a sheet that opens with the window, as setup does, come up first.
+			do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+			guard shownMapFile == nil, shownMapImportFailure == nil,
+				  !UserDefaults.firstLaunch, !hostWindow.isPresenting else { continue }
+			if let failure = router.mapImportFailure {
+				shownMapImportFailure = failure
+			} else {
+				shownMapFile = router.pendingMapFile
+			}
+		}
+	}
+
 	private func dispatchIncomingURL(_ url: URL, fromActivity: Bool) {
 		// Pangea: group invites, @codes and profile links first.
 		if PangeaInbox.shared.handle(url: url) {
@@ -213,5 +280,42 @@ struct MainScene: View {
 		let source = fromActivity ? "User Activity" : "Open URL"
 		Logger.mesh.debug("User wants to open a Channel Settings URL (\(source, privacy: .public))")
 		return true
+	}
+}
+
+/// The window a view is in. SwiftUI doesn't say whether a sheet, cover or alert is up in it;
+/// the window's root view controller does.
+@MainActor
+final class WindowReference {
+	weak var window: UIWindow?
+
+	/// Whether anything is shown over the window's content: a sheet, a cover, an alert, a
+	/// menu. Before the view is in a window, that isn't known, so it counts as yes.
+	var isPresenting: Bool {
+		guard let root = window?.rootViewController else { return true }
+		return root.presentedViewController != nil
+	}
+}
+
+/// Puts the window it's in into a `WindowReference`. Draws nothing and takes no touches.
+private struct WindowReader: UIViewRepresentable {
+	let reference: WindowReference
+
+	func makeUIView(context: Context) -> ReaderView {
+		let view = ReaderView()
+		view.reference = reference
+		view.isUserInteractionEnabled = false
+		return view
+	}
+
+	func updateUIView(_ uiView: ReaderView, context: Context) {}
+
+	final class ReaderView: UIView {
+		var reference: WindowReference?
+
+		override func didMoveToWindow() {
+			super.didMoveToWindow()
+			reference?.window = window
+		}
 	}
 }

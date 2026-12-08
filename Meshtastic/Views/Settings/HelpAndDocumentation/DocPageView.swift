@@ -4,6 +4,27 @@ import SwiftUI
 import WebKit
 import OSLog
 
+/// Where a link on a documentation page may take the user.
+enum DocLinkPolicy {
+	/// The app screens the docs link to, as meshtastic:///<screen>/...
+	static let appScreens: Set<String> = ["connect", "map", "messages", "nodes", "settings"]
+
+	/// A tapped web link, or one of the app's own screens. Never a contact or channel link:
+	/// those carry keys, and a docs page has no business adding one.
+	static func opensOutside(_ url: URL, linkActivated: Bool, mainFrame: Bool) -> Bool {
+		guard linkActivated, mainFrame else { return false }
+		switch url.scheme?.lowercased() {
+		case "https", "http":
+			return url.host?.isEmpty == false
+		case "meshtastic":
+			let screen = url.pathComponents.dropFirst().first?.lowercased() ?? ""
+			return (url.host ?? "").isEmpty && url.fragment == nil && appScreens.contains(screen)
+		default:
+			return false
+		}
+	}
+}
+
 // MARK: - WKWebView representable
 
 private struct DocWebView: UIViewRepresentable {
@@ -11,6 +32,9 @@ private struct DocWebView: UIViewRepresentable {
 	let htmlURL: URL?
 	let htmlString: String?
 	let baseURL: URL?
+	/// Opens one of the app's own screens in this window. Upstream Meshtastic uses the same
+	/// meshtastic: scheme, so handing the link to the system might open that app instead.
+	let openAppScreen: @MainActor (URL) -> Void
 
 	// Root of the bundled docs directory — grants WKWebView read access to all sibling pages and assets.
 	private var docsRoot: URL {
@@ -28,6 +52,8 @@ private struct DocWebView: UIViewRepresentable {
 
 	func makeUIView(context: Context) -> WKWebView {
 		let config = WKWebViewConfiguration()
+		// Translated pages are machine-written and may carry raw HTML. The docs need no script, so none runs.
+		config.defaultWebpagePreferences.allowsContentJavaScript = false
 		let webView = WKWebView(frame: .zero, configuration: config)
 		webView.isOpaque = false
 		webView.backgroundColor = .clear
@@ -38,6 +64,7 @@ private struct DocWebView: UIViewRepresentable {
 	}
 
 	func updateUIView(_ webView: WKWebView, context: Context) {
+		context.coordinator.openAppScreen = openAppScreen
 		if let htmlString {
 			// Translated content — load as HTML string with bundle base URL for CSS/images
 			let currentContent = webView.url?.absoluteString ?? ""
@@ -52,16 +79,18 @@ private struct DocWebView: UIViewRepresentable {
 	}
 
 	func makeCoordinator() -> Coordinator {
-		Coordinator(docsRoot: docsRoot)
+		Coordinator(docsRoot: docsRoot, openAppScreen: openAppScreen)
 	}
 
 	// MARK: Coordinator
 
 	final class Coordinator: NSObject, WKNavigationDelegate {
 		let docsRoot: URL
+		var openAppScreen: @MainActor (URL) -> Void
 
-		init(docsRoot: URL) {
+		init(docsRoot: URL, openAppScreen: @escaping @MainActor (URL) -> Void) {
 			self.docsRoot = docsRoot
+			self.openAppScreen = openAppScreen
 		}
 
 		func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -78,16 +107,18 @@ private struct DocWebView: UIViewRepresentable {
 			// Allow about:blank (used by loadHTMLString)
 			if url.scheme == "about" { return .allow }
 
-			if url.scheme == "https" || url.scheme == "http" {
-				await UIApplication.shared.open(url)
+			// Anything that leaves the page has to be a link the user tapped in it, not a redirect,
+			// a frame, or a form the page set off by itself.
+			guard DocLinkPolicy.opensOutside(url, linkActivated: action.navigationType == .linkActivated,
+											 mainFrame: action.targetFrame?.isMainFrame ?? true) else {
+				Logger.docs.warning("Blocked documentation navigation to \(url.scheme ?? "none", privacy: .public) link")
 				return .cancel
 			}
-
-			if url.scheme == "meshtastic" {
+			if url.scheme?.lowercased() == "meshtastic" {
+				openAppScreen(url)
+			} else {
 				await UIApplication.shared.open(url)
-				return .cancel
 			}
-
 			return .cancel
 		}
 
@@ -103,6 +134,7 @@ struct DocPageView: View {
 
 	let page: DocPage
 
+	@EnvironmentObject private var router: Router
 	@State private var renderedFileURL: URL?
 	@State private var translatedHTML: String?
 	@State private var isTranslating = false
@@ -118,11 +150,11 @@ struct DocPageView: View {
 		ZStack {
 			if let renderedFileURL {
 				// Best path: pre-rendered file on disk, loaded with loadFileURL — CSS works perfectly
-				DocWebView(htmlURL: renderedFileURL, htmlString: nil, baseURL: nil)
+				DocWebView(htmlURL: renderedFileURL, htmlString: nil, baseURL: nil, openAppScreen: openAppScreen)
 			} else if let translatedHTML {
-				DocWebView(htmlURL: nil, htmlString: translatedHTML, baseURL: translatedBaseURL)
+				DocWebView(htmlURL: nil, htmlString: translatedHTML, baseURL: translatedBaseURL, openAppScreen: openAppScreen)
 			} else {
-				DocWebView(htmlURL: page.htmlURL, htmlString: nil, baseURL: nil)
+				DocWebView(htmlURL: page.htmlURL, htmlString: nil, baseURL: nil, openAppScreen: openAppScreen)
 			}
 
 			if isTranslating {
@@ -170,6 +202,10 @@ struct DocPageView: View {
 		}
 	}
 
+	private func openAppScreen(_ url: URL) {
+		router.route(url: url)
+	}
+
 	// MARK: - Translation Loading
 
 	private func startTranslation() {
@@ -199,7 +235,7 @@ struct DocPageView: View {
 				return
 			}
 
-			// 2. Translate the page (community CDN download or on-device)
+			// 2. Translate the page on the device
 			await MainActor.run { isTranslating = true }
 
 			async let htmlResult = DocTranslationService.shared.translatedHTMLString(for: page)

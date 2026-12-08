@@ -142,6 +142,12 @@ struct FirmwareArtifactTargetTests {
 		)
 		try Data([0]).write(to: localFile)
 
+		// Only files the app downloaded are listed, so record this one as a download.
+		let suiteName = "FirmwareHardwareResolutionTests-\(UUID().uuidString)"
+		defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+		let integrity = FirmwareIntegrity(suiteName: suiteName, storageURL: directory)
+		integrity.record(digest: try FirmwareIntegrity.sha256Hex(ofFileAt: localFile), forFileName: localFile.lastPathComponent)
+
 		let metadataHardware = DeviceHardwareEntity()
 		metadataHardware.platformioTarget = "thinknode_m1"
 		metadataHardware.architecture = "nrf52840"
@@ -149,6 +155,7 @@ struct FirmwareArtifactTargetTests {
 			forHardware: metadataHardware,
 			platformioTarget: "thinknode_m1-inkhud",
 			localFirmwareStorageURL: directory,
+			integrity: integrity,
 			automaticallyRefresh: false
 		)
 

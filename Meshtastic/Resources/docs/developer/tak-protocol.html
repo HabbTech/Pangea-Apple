@@ -70,7 +70,7 @@
 </code></pre>
 <p>The fork is per-send (not per-session) so a radio that upgrades mid-session jumps to V2 immediately.</p>
 <h2>Receive Dispatch</h2>
-<p><code>AccessoryManager.swift</code>'s exhaustive portnum switch dispatches incoming TAK packets to handlers in <code>AccessoryManager+TAK.swift</code>:</p>
+<p><code>AccessoryManager.swift</code>'s exhaustive portnum switch dispatches incoming TAK packets to handlers in <code>AccessoryManager+TAK.swift</code>. Each one returns at once unless <code>TAKServerManager.shared.isRunning</code>: with the server off, nothing from TAK is decoded, saved, acknowledged over the air, or remembered.</p>
 <table>
 <thead>
 <tr>
@@ -83,12 +83,12 @@
 <tr>
 <td><code>.atakPlugin</code> (72)</td>
 <td><code>handleATAKPluginPacket(_:)</code></td>
-<td>Decode bare <code>TAKPacket</code> protobuf; convert PLI / GeoChat to <code>CoTMessage</code>; forward to TAK clients via <code>TAKServerManager.shared.broadcast(_:)</code>.</td>
+<td>Decode bare <code>TAKPacket</code> protobuf; convert PLI / GeoChat to <code>CoTMessage</code>; forward to TAK clients via <code>TAKServerManager.shared.broadcast(_:)</code>. The bridge remembers at most <code>TAKMeshtasticBridge.maxKnownContacts</code> (500) callsigns.</td>
 </tr>
 <tr>
 <td><code>.atakPluginV2</code> (78)</td>
 <td><code>handleATAKPluginV2Packet(_:)</code></td>
-<td>zstd-decompress with <code>TakCompressor</code>; rebuild CoT XML with <code>CotXmlBuilder</code>; strip the XML prologue and inter-tag whitespace; forward raw XML via <code>broadcastRawXml(_:)</code> so shape detail (<code>&lt;link point&gt;</code> vertices, colors, stroke) survives. Route CoT (<code>b-m-r</code>) triggers the <a href="#route-data-packages">route data package</a> side-effect.</td>
+<td>zstd-decompress with <code>TakCompressor</code>; <code>takClientXML(fromV2:)</code> rebuilds CoT XML with <code>CotXmlBuilder</code>, strips the XML prologue and inter-tag whitespace, drops characters XML 1.0 doesn't allow, and returns nil (the packet is dropped and logged) for an event <code>XMLParser</code> can't read; forward raw XML via <code>broadcastRawXml(_:)</code> so shape detail (<code>&lt;link point&gt;</code> vertices, colors, stroke) survives. Route CoT (<code>b-m-r</code>) triggers the <a href="#route-data-packages">route data package</a> side-effect.</td>
 </tr>
 <tr>
 <td><code>.atakForwarder</code> (257)</td>
@@ -115,16 +115,17 @@
     case rawXml(String)
 }
 </code></pre>
-<p><code>broadcast(_:)</code> enqueues <code>.message</code> payloads; <code>broadcastRawXml(_:)</code> enqueues <code>.rawXml</code> so V2 shapes / routes / markers retain their detail elements. The queue has a 5-minute TTL and a 50-entry cap. <code>drainOfflineQueue()</code> dispatches the right path per payload variant when a client (re)connects.</p>
+<p><code>broadcast(_:)</code> enqueues <code>.message</code> payloads; <code>broadcastRawXml(_:)</code> enqueues <code>.rawXml</code> so V2 shapes / routes / markers retain their detail elements. The queue has a 5-minute TTL and a 50-entry cap, and is only filled while the server runs. <code>drainOfflineQueue()</code> dispatches the right path per payload variant when a client (re)connects.</p>
+<p>Everything written to a TAK app goes through <code>String.xmlEscaped</code> (or, for the SDK's XML, <code>xmlCharactersOnly</code>), which also drops characters XML 1.0 can't carry even escaped (C0 controls other than tab, newline and carriage return, and U+FFFE/U+FFFF). One of those in mesh text would make a TAK app drop the event or the whole stream. <code>xmlEscaped</code> and <code>xmlUnescaped</code> work one Unicode scalar at a time: <code>&amp;</code> followed by a combining mark is a single <code>Character</code>, so a character-wise replace leaves it raw. The SDK's <code>CotXmlBuilder</code> escapes character-wise, so <code>takClientXML(fromV2:)</code> checks its output with <code>XMLParser</code> and drops what doesn't parse.</p>
 <h2>Route Data Packages</h2>
 <p><code>RouteDataPackageGenerator</code> (in <code>Meshtastic/Helpers/TAK/</code>) converts route CoT (<code>b-m-r</code>) into KML-inside-zip ATAK data packages that the user can sideload into iTAK (which silently ignores route CoT received over its TCP streaming connection).</p>
 <p>The pipeline:</p>
 <ol>
-<li><code>generateKml(routeXml:)</code> extracts <code>&lt;event uid&gt;</code>, <code>&lt;contact callsign&gt;</code>, and every <code>&lt;link point=&quot;lat,lon,hae&quot;&gt;</code> waypoint via <code>attributeValue(in:on:named:)</code>, which supports both single- and double-quoted attributes.</li>
-<li><code>sanitizeForFilename(_:)</code> strips path separators, control chars, and <code>..</code> sequences from the route UID so it's safe to use in file names and the temp directory path. <code>escapeXml(_:)</code> separately escapes the value before interpolation into the manifest's <code>value=&quot;...&quot;</code> attribute.</li>
-<li><code>generateDataPackage(routeXml:)</code> writes the KML and <code>manifest.xml</code> to a temp directory and zips them with <code>NSFileCoordinator(readingItemAt:options:.forUploading)</code>.</li>
-<li><code>saveToDocuments(fileName:zipData:)</code> writes the zip to <code>Documents/TAK Routes/&lt;sanitizedUid&gt;.zip</code> (creating the directory on first use).</li>
-<li><code>AccessoryManager+TAK.handleATAKPluginV2Packet(_:)</code> posts a <code>Notification</code> titled <strong>Route Received</strong> with the route callsign as subtitle and body <strong>Saved to Files → Meshtastic → TAK Routes. Open in iTAK to import.</strong></li>
+<li><code>generateKml(routeXml:)</code> extracts <code>&lt;event uid&gt;</code>, <code>&lt;contact callsign&gt;</code>, and every <code>&lt;link point=&quot;lat,lon,hae&quot;&gt;</code> waypoint via <code>attributeValue(in:on:named:)</code>, which supports both single- and double-quoted attributes and returns the value with its entities decoded once (<code>A&amp;amp;B</code> is <code>A&amp;B</code>), so it's escaped once on the way out.</li>
+<li><code>sanitizeForFilename(_:)</code> keeps only ASCII letters, digits, <code>-</code>, <code>_</code> and <code>.</code> from the route UID (anything else becomes <code>_</code>), collapses <code>..</code>, and caps it at 100 characters, which are then 100 bytes. When anything was replaced, collapsed, trimmed or cut, it ends in <code>-</code> and the first 8 hex digits of the UID's SHA-256 (still within 100), so UIDs that differ only in replaced characters don't share a file. <code>escapeXml(_:)</code> (<code>String.xmlEscaped</code>) separately escapes the value before interpolation into the manifest's <code>value=&quot;...&quot;</code> attribute.</li>
+<li><code>generateDataPackage(routeXml:)</code> writes <code>MANIFEST/manifest.xml</code> and the KML into a stored zip with <code>TAKZipWriter</code>.</li>
+<li><code>saveToDocuments(fileName:zipData:)</code> writes the zip to <code>Documents/TAK Routes/&lt;sanitizedUid&gt;.zip</code> (creating the directory on first use) and keeps the newest <code>maxSavedRoutes</code> (50).</li>
+<li><code>AccessoryManager+TAK.handleATAKPluginV2Packet(_:)</code> posts a <code>Notification</code> titled <strong>Route Received</strong> with the route callsign as subtitle and body <strong>Saved to Files → Pangea → TAK Routes. Open in iTAK to import.</strong> <code>RouteNotificationLimiter</code> allows at most 3 of these in any 10 minutes; later routes are saved without one.</li>
 </ol>
 <h2>Capabilities</h2>
 <p><code>AccessoryManager.supportsTAKv2</code> is the canonical gate. It enables V2 only when the active radio reports a supported, well-formed version; an unavailable, malformed, or older version uses V1.</p>

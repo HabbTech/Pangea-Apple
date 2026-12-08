@@ -300,19 +300,21 @@ struct CoTMessage: Identifiable, Sendable {
 	func toXML() -> String {
 		let dateFormatter = Self.xmlDateFormatStyle
 
+		// Every value is escaped: type, how, callsigns, chat rooms and ids can come from the mesh,
+		// and an unescaped quote would let one event write markup into the TAK app's stream.
 		var cot = "<event version='2.0' uid='\(uid.xmlEscaped)' "
-		cot += "type='\(type)' "
+		cot += "type='\(type.xmlEscaped)' "
 		cot += "time='\(time.formatted(dateFormatter))' "
 		cot += "start='\(start.formatted(dateFormatter))' "
 		cot += "stale='\(stale.formatted(dateFormatter))' "
-		cot += "how='\(how)'>"
+		cot += "how='\(how.xmlEscaped)'>"
 		cot += "<point lat='\(latitude)' lon='\(longitude)' "
 		cot += "hae='\(hae)' ce='\(ce)' le='\(le)'/>"
 		cot += "<detail>"
 
 		// Contact element
 		if let contact {
-			cot += "<contact endpoint='\(contact.endpoint ?? "0.0.0.0:4242:tcp")' "
+			cot += "<contact endpoint='\((contact.endpoint ?? "0.0.0.0:4242:tcp").xmlEscaped)' "
 			cot += "callsign='\(contact.callsign.xmlEscaped)'/>"
 			cot += "<uid Droid='\(contact.callsign.xmlEscaped)'/>"
 		}
@@ -341,9 +343,11 @@ struct CoTMessage: Identifiable, Sendable {
 			if uid.hasPrefix("GeoChat.") {
 				let components = uid.split(separator: ".")
 				if components.count >= 3 {
-					// Expected GeoChat format: GeoChat.<senderUid>.<messageId>
+					// GeoChat.<senderUid>.<chatroom>.<messageId>, the format ATAK, iTAK and the
+					// mesh SDK use (the id is last), or the shorter GeoChat.<senderUid>.<messageId>.
+					// Taking the chat room as the id gave every message in a room the same one.
 					senderUid = String(components[1])
-					messageId = String(components[2])
+					messageId = String(components[components.count - 1])
 				} else {
 					// Malformed GeoChat UID; fall back safely
 					senderUid = uid
@@ -355,7 +359,7 @@ struct CoTMessage: Identifiable, Sendable {
 				messageId = uid
 			}
 			cot += "<__chat parent='RootContactGroup' groupOwner='false' "
-			cot += "messageId='\(messageId)' "
+			cot += "messageId='\(messageId.xmlEscaped)' "
 			cot += "chatroom='\(chat.chatroom.xmlEscaped)' id='\(chat.chatroom.xmlEscaped)' "
 			cot += "senderCallsign='\(chat.senderCallsign?.xmlEscaped ?? "")'>"
 			cot += "<chatgrp uid0='\(senderUid.xmlEscaped)' "
@@ -433,13 +437,88 @@ struct CoTChat: Sendable, Equatable {
 // MARK: - String Extension for XML Escaping
 
 extension String {
-	/// Escape special XML characters
+	/// Escape special XML characters, dropping the ones XML can't carry at all (see
+	/// `xmlCharactersOnly`).
+	///
+	/// One Unicode scalar at a time: `replacingOccurrences` compares whole characters, and `&`
+	/// followed by a combining mark (`&` + U+0301) is one character, so it was left unescaped.
 	var xmlEscaped: String {
-		self.replacingOccurrences(of: "&", with: "&amp;")
-			.replacingOccurrences(of: "<", with: "&lt;")
-			.replacingOccurrences(of: ">", with: "&gt;")
-			.replacingOccurrences(of: "\"", with: "&quot;")
-			.replacingOccurrences(of: "'", with: "&apos;")
+		var escaped = String.UnicodeScalarView()
+		for scalar in unicodeScalars where scalar.isXMLCharacter {
+			switch scalar {
+			case "&": escaped.append(contentsOf: "&amp;".unicodeScalars)
+			case "<": escaped.append(contentsOf: "&lt;".unicodeScalars)
+			case ">": escaped.append(contentsOf: "&gt;".unicodeScalars)
+			case "\"": escaped.append(contentsOf: "&quot;".unicodeScalars)
+			case "'": escaped.append(contentsOf: "&apos;".unicodeScalars)
+			default: escaped.append(scalar)
+			}
+		}
+		return String(escaped)
+	}
+
+	/// Without the characters XML 1.0 doesn't allow anywhere, escaped or not: control characters
+	/// other than tab, newline and carriage return, and U+FFFE/U+FFFF. Text from the mesh can hold
+	/// them, and one in a TAK app's stream makes it drop the event or the whole connection.
+	var xmlCharactersOnly: String {
+		guard unicodeScalars.contains(where: { !$0.isXMLCharacter }) else { return self }
+		var scalars = String.UnicodeScalarView()
+		scalars.append(contentsOf: unicodeScalars.lazy.filter(\.isXMLCharacter))
+		return String(scalars)
+	}
+
+	/// An attribute value as written in XML, read back: the five named entities and numeric
+	/// character references decoded, once (`&amp;lt;` is `&lt;`). Anything else is left as it is.
+	///
+	/// Searched by Unicode scalar, like `xmlEscaped`: a combining mark after the `;` makes it part
+	/// of another character, and a character search wouldn't find it.
+	var xmlUnescaped: String {
+		guard unicodeScalars.contains("&") else { return self }
+		var result = String.UnicodeScalarView()
+		var rest = unicodeScalars[...]
+		while let ampersand = rest.firstIndex(of: "&") {
+			result.append(contentsOf: rest[..<ampersand])
+			let name = rest.index(after: ampersand)
+			// The longest reference is a numeric one of about ten characters.
+			if let semicolon = rest[name...].prefix(12).firstIndex(of: ";"),
+			   let decoded = Self.xmlEntity(String(Substring(rest[name..<semicolon]))) {
+				result.append(decoded)
+				rest = rest[rest.index(after: semicolon)...]
+			} else {
+				result.append("&")
+				rest = rest[name...]
+			}
+		}
+		result.append(contentsOf: rest)
+		return String(result)
+	}
+
+	private static func xmlEntity(_ name: String) -> Unicode.Scalar? {
+		switch name {
+		case "amp": return "&"
+		case "lt": return "<"
+		case "gt": return ">"
+		case "quot": return "\""
+		case "apos": return "'"
+		default:
+			guard name.hasPrefix("#") else { return nil }
+			let digits = name.dropFirst()
+			let value = digits.hasPrefix("x") || digits.hasPrefix("X")
+				? UInt32(digits.dropFirst(), radix: 16)
+				: UInt32(digits, radix: 10)
+			guard let value, let scalar = Unicode.Scalar(value), scalar.isXMLCharacter else { return nil }
+			return scalar
+		}
+	}
+}
+
+extension Unicode.Scalar {
+	/// The XML 1.0 `Char` production.
+	var isXMLCharacter: Bool {
+		switch value {
+		case 0x9, 0xA, 0xD, 0x20...0xD7FF, 0xE000...0xFFFD, 0x10000...0x10FFFF: return true
+		default: return false
+		}
 	}
 }
 

@@ -21,21 +21,30 @@ enum TAKServerError: LocalizedError {
 	case clientNotFound
 	case notRunning
 	case primaryChannelInvalid(String)
+	case expertModeOff
+	case certificateSetupFailed(String)
+	case certificateRenewalFailed(String)
 
 	var errorDescription: String? {
 		switch self {
 		case .noServerCertificate:
-			return "No server certificate configured. Import a .p12 file with the server certificate and private key."
+			return String(localized: "No server certificate. Reset TAK Certificates, or import a server .p12.")
 		case .noClientCACertificate:
-			return "No client CA certificate configured. Import the CA certificate (.pem) used to sign client certificates."
+			return String(localized: "No CA to check TAK apps against. Reset TAK Certificates, or import your CA (.pem).")
+		case .expertModeOff:
+			return String(localized: "The TAK Server only runs in Expert Mode.")
+		case .certificateSetupFailed(let reason):
+			return String(localized: "Couldn't set up the TAK certificates: \(reason)")
+		case .certificateRenewalFailed(let reason):
+			return String(localized: "Couldn't make new TAK certificates (\(reason)). The server keeps using the current ones until they expire. Pangea tries again when the server next starts or when you open Pangea.")
 		case .tlsConfigurationFailed:
-			return "Failed to configure TLS settings."
+			return String(localized: "Couldn't set up TLS for the TAK Server.")
 		case .listenerFailed(let reason):
-			return "Failed to start listener: \(reason)"
+			return String(localized: "Couldn't start the TAK Server: \(reason)")
 		case .clientNotFound:
-			return "Client not found"
+			return String(localized: "That TAK app isn't connected.")
 		case .notRunning:
-			return "TAK Server is not running"
+			return String(localized: "The TAK Server isn't running.")
 		case .primaryChannelInvalid(let reason):
 			return reason
 		}
@@ -53,8 +62,6 @@ struct PrimaryChannelIssue: Identifiable {
 /// Runs on MainActor for thread safety, following the AccessoryManager pattern
 @MainActor
 final class TAKServerManager: ObservableObject {
-
-	static let shared = TAKServerManager()
 
 	// MARK: - Published State
 
@@ -77,6 +84,10 @@ final class TAKServerManager: ObservableObject {
 	/// Enable Mesh to CoT converter - bridges Pangea packets to TAK format
 	@AppStorage("takServerMeshToCot") var meshToCotEnabled = false
 
+	/// Set when the server made new certificates in place of expiring ones: TAK apps set up with
+	/// the old data package can't connect until they get the new one. Cleared by downloading it.
+	@AppStorage("takCertificatesRenewed") var certificatesRenewed = false
+
 	// MARK: - Configuration (persisted via AppStorage)
 
 	@AppStorage("takServerChannel") var channel: Int = 0
@@ -84,9 +95,10 @@ final class TAKServerManager: ObservableObject {
 	@AppStorage("takServerEnabled") var enabled = false {
 		didSet {
 			Task {
-				if enabled && !isRunning {
+				if enabled && listener == nil {
 					try? await start()
-				} else if !enabled && isRunning {
+				} else if !enabled && (listener != nil || isStarting) {
+					// Also stops a start that's still making certificates.
 					stop()
 				}
 			}
@@ -94,7 +106,7 @@ final class TAKServerManager: ObservableObject {
 	}
 
 	/// Fixed port - always use TLS port 8089
-	static let defaultTLSPort = 8089
+	nonisolated static let defaultTLSPort = 8089
 	static let defaultTCPPort = 8087  // Legacy, not used
 
 	/// Port is fixed to 8089 (mTLS)
@@ -136,15 +148,88 @@ final class TAKServerManager: ObservableObject {
 	private let offlineQueueTTL: TimeInterval = 5 * 60  // 5 minutes
 	private let offlineQueueMaxSize = 50
 
-	private init() {}
+	/// Set while `start` makes certificates, so a second start doesn't make another listener.
+	private var isStarting = false
+	/// Set while `renewCertificatesIfDue` makes certificates, so coming back to the app again
+	/// meanwhile doesn't start another set.
+	private var isRenewing = false
+	/// Bumped by `stop`, so a start that was still making certificates doesn't open a listener after.
+	private var lifecycle = 0
+	/// Why the last start couldn't renew the certificates it's running on, kept as `lastError` once
+	/// the listener is ready.
+	private var renewalFailure: String?
+	private var listeningPort = TAKServerManager.defaultTLSPort
+
+	/// Expert Mode as last seen in UserDefaults, to act only when it changes.
+	private var lastSeenExpertMode = TAKServerManager.storedExpertMode
+	private var expertModeObserver: NSObjectProtocol?
+	private var foregroundObserver: NSObjectProtocol?
+
+	/// Read straight from UserDefaults: the change notification arrives while
+	/// `UserDefaults.expertModeEnabled`'s setter is still running, and reading that property
+	/// back then is an exclusivity violation (a crash).
+	nonisolated static var storedExpertMode: Bool {
+		UserDefaults.standard.bool(forKey: UserDefaults.Keys.expertModeEnabled.rawValue)
+	}
+
+	static let shared = TAKServerManager(observingExpertMode: true)
+
+	/// - Parameter observingExpertMode: stop the server when Expert Mode goes off, and start it
+	///   again (if enabled) when it comes back. Off only for test instances.
+	init(observingExpertMode: Bool) {
+		guard observingExpertMode else { return }
+		expertModeObserver = NotificationCenter.default.addObserver(
+			forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+		) { [weak self] _ in
+			let expertMode = TAKServerManager.storedExpertMode
+			Task { @MainActor in
+				guard let self, expertMode != self.lastSeenExpertMode else { return }
+				self.lastSeenExpertMode = expertMode
+				self.applyExpertMode(expertMode)
+			}
+		}
+		// A server left running would otherwise keep presenting certificates past their expiry.
+		foregroundObserver = NotificationCenter.default.addObserver(
+			forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+		) { [weak self] _ in
+			Task { @MainActor in
+				await self?.renewCertificatesIfDue()
+			}
+		}
+	}
+
+	/// TAK is part of Expert Mode: turning it off stops the server. Turning it back on starts the
+	/// server again if it was enabled.
+	func applyExpertMode(_ expertMode: Bool) {
+		if !expertMode {
+			guard listener != nil || isStarting || isRunning else { return }
+			Logger.tak.info("Expert Mode is off, stopping the TAK Server")
+			stop()
+		} else if enabled && listener == nil && !isStarting {
+			Task {
+				do {
+					try await start(expertMode: true)
+				} catch {
+					Logger.tak.error("Failed to start TAK Server with Expert Mode: \(error.localizedDescription)")
+				}
+			}
+		}
+	}
 
 	// MARK: - Initialization
 
 	/// Initialize the TAK server on app startup
 	/// Call this from app initialization to restore server state
 	func initializeOnStartup() {
+		Self.cleanUpAfterEarlierVersions()
+
 		guard enabled else {
 			Logger.tak.debug("TAK Server not enabled, skipping startup")
+			return
+		}
+
+		guard Self.storedExpertMode else {
+			Logger.tak.debug("TAK Server enabled but Expert Mode is off, skipping startup")
 			return
 		}
 
@@ -160,6 +245,17 @@ final class TAKServerManager: ObservableObject {
 			} catch {
 				Logger.tak.error("Failed to start TAK Server on startup: \(error.localizedDescription)")
 			}
+		}
+	}
+
+	/// At every launch, whether or not TAK is used now: removes a data package an earlier version
+	/// left in Documents (one could hold an imported server key and its password), and has the
+	/// certificate manager move Keychain items earlier versions stored to this device only
+	/// (`TAKCertificateManager.init`), off the main thread.
+	nonisolated static func cleanUpAfterEarlierVersions() {
+		TAKDataPackageGenerator.removeLeftoverPackages()
+		Task.detached(priority: .utility) {
+			_ = TAKCertificateManager.shared
 		}
 	}
 
@@ -281,136 +377,107 @@ final class TAKServerManager: ObservableObject {
 
 	// MARK: - Server Lifecycle
 
-	/// Start the TAK server (TLS or TCP based on configuration)
-	func start() async throws {
-		guard !isRunning else {
+	/// Start the TAK server: mutual TLS on 127.0.0.1, so only TAK apps on this device that hold
+	/// a client certificate from an accepted CA can connect.
+	/// - Parameters:
+	///   - expertMode: TAK is part of Expert Mode, so the server doesn't start outside it.
+	///   - certificates: where the certificates come from; replaced only by tests.
+	///   - port: 8089, TAK's TLS port; replaced only by tests.
+	func start(
+		expertMode: Bool = TAKServerManager.storedExpertMode,
+		certificates: TAKCertificateManager = .shared,
+		port: Int = TAKServerManager.defaultTLSPort
+	) async throws {
+		guard expertMode else {
+			Logger.tak.info("Not starting the TAK Server: Expert Mode is off")
+			throw TAKServerError.expertModeOff
+		}
+		guard listener == nil, !isStarting else {
 			Logger.tak.info("TAK Server already running")
 			return
 		}
+		isStarting = true
+		defer { isStarting = false }
+		let startedLifecycle = lifecycle
 
 		checkPrimaryChannelValidity()
 
-		let mode = useTLS ? "TLS" : "TCP"
-		Logger.tak.info("Starting TAK Server on port \(self.port) (\(mode) mode)")
+		Logger.tak.info("Starting TAK Server on port \(port) (TLS mode)")
 
-		let parameters: NWParameters
-
-		if useTLS {
-			// Validate we have a server certificate for TLS mode
-			guard let identity = TAKCertificateManager.shared.getServerIdentity() else {
-				let error = TAKServerError.noServerCertificate
-				lastError = error.localizedDescription
+		// This install's certificates are made the first time the server starts, off the main
+		// thread: three RSA keys take a moment. Clear App Data meanwhile throws the new set away.
+		let eraseCount = certificates.eraseCount
+		let made = await Task.detached(priority: .userInitiated) {
+			Result { try TAKServerManager.ensureCertificates(certificates, eraseCount: eraseCount) }
+		}.value
+		// Said even when the server was stopped meanwhile: the new set is stored either way, and
+		// data packages shared before no longer connect. Not after a Clear App Data, which removed it.
+		if case .success(let result) = made, result.replaced, certificates.eraseCount == eraseCount {
+			certificatesWereRenewed(certificates)
+		}
+		// Stopped, or started elsewhere, while the certificates were being made.
+		guard startedLifecycle == lifecycle, listener == nil else { return }
+		renewalFailure = nil
+		if case .failure(let error) = made {
+			// A failed renewal leaves the set in use as it was. While that's still valid the server
+			// runs on it and says why it couldn't renew, rather than going off a month early.
+			guard certificates.hasUsableGeneratedCertificates() else {
+				let failure = TAKServerError.certificateSetupFailed(error.localizedDescription)
+				lastError = failure.localizedDescription
 				enabled = false
-				throw error
+				throw failure
 			}
-
-			// Create TLS options
-			let tlsOptions = NWProtocolTLS.Options()
-
-			// Set server identity (certificate + private key)
-			guard let secIdentity = sec_identity_create(identity) else {
-				let error = TAKServerError.tlsConfigurationFailed
-				Logger.tak.error("Failed to create sec_identity from server identity")
-				lastError = error.localizedDescription
-				enabled = false
-				throw error
-			}
-			sec_protocol_options_set_local_identity(
-				tlsOptions.securityProtocolOptions,
-				secIdentity
-			)
-
-			// Set minimum TLS version to 1.2 (TAK standard)
-			sec_protocol_options_set_min_tls_protocol_version(
-				tlsOptions.securityProtocolOptions,
-				.TLSv12
-			)
-
-			// Configure mTLS - always require client certificate for TLS mode
-			sec_protocol_options_set_peer_authentication_required(
-				tlsOptions.securityProtocolOptions,
-				true
-			)
-
-			// Set up client certificate validation
-			let clientCAs = TAKCertificateManager.shared.getClientCACertificates()
-			Logger.tak.info("Loaded \(clientCAs.count) CA certificate(s) for client validation")
-			if !clientCAs.isEmpty {
-				for (index, ca) in clientCAs.enumerated() {
-					if let summary = SecCertificateCopySubjectSummary(ca) as String? {
-						Logger.tak.info("CA[\(index)]: \(summary)")
-					}
-				}
-				let trustRoots = clientCAs as CFArray
-				sec_protocol_options_set_verify_block(
-					tlsOptions.securityProtocolOptions,
-					{ _, secTrust, completion in
-						// Convert sec_trust_t to SecTrust
-						let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
-
-						// Set policy for client certificate validation
-						// Use SSL policy with server=false to validate client certificates
-						// This properly accepts clientAuth ExtendedKeyUsage
-						let clientPolicy = SecPolicyCreateSSL(false, nil)
-						SecTrustSetPolicies(trust, clientPolicy)
-
-						SecTrustSetAnchorCertificates(trust, trustRoots)
-						SecTrustSetAnchorCertificatesOnly(trust, true)
-						var error: CFError?
-						let isValid = SecTrustEvaluateWithError(trust, &error)
-						if let error = error {
-							Logger.tak.error("Client cert validation error: \(error.localizedDescription)")
-						}
-						Logger.tak.info("Client certificate validation: \(isValid ? "passed" : "failed")")
-						completion(isValid)
-					},
-					queue
-				)
-			} else {
-				// No client CAs configured: keep mTLS enabled but reject all client certificates
-				Logger.tak.warning("mTLS enabled but no CA certificates configured for client validation; all client connections will be rejected")
-				sec_protocol_options_set_verify_block(
-					tlsOptions.securityProtocolOptions,
-					{ _, _, completion in
-						Logger.tak.error("Rejecting client connection because no client CA certificates are configured")
-						completion(false)
-					},
-					queue
-				)
-			}
-
-			// TCP options
-			let tcpOptions = NWProtocolTCP.Options()
-			tcpOptions.enableKeepalive = true
-			tcpOptions.keepaliveIdle = 60
-
-			parameters = NWParameters(tls: tlsOptions, tcp: tcpOptions)
-		} else {
-			// Plain TCP mode (no TLS)
-			let tcpOptions = NWProtocolTCP.Options()
-			tcpOptions.enableKeepalive = true
-			tcpOptions.keepaliveIdle = 60
-
-			parameters = NWParameters(tls: nil, tcp: tcpOptions)
+			Logger.tak.error("Couldn't renew the TAK certificates, keeping the current ones: \(error.localizedDescription)")
+			renewalFailure = TAKServerError.certificateRenewalFailed(error.localizedDescription).localizedDescription
+			lastError = renewalFailure
 		}
 
-		parameters.allowLocalEndpointReuse = true
+		guard let identity = certificates.getServerIdentity() else {
+			let error = TAKServerError.noServerCertificate
+			lastError = error.localizedDescription
+			enabled = false
+			throw error
+		}
+		let clientCAs: [SecCertificate]
+		do {
+			// A Keychain error here must not fall back to accepting this install's own client.
+			clientCAs = try certificates.clientTrustAnchors()
+		} catch {
+			lastError = error.localizedDescription
+			enabled = false
+			throw error
+		}
+		guard !clientCAs.isEmpty else {
+			let error = TAKServerError.noClientCACertificate
+			lastError = error.localizedDescription
+			enabled = false
+			throw error
+		}
+		for (index, ca) in clientCAs.enumerated() {
+			if let summary = SecCertificateCopySubjectSummary(ca) as String? {
+				Logger.tak.info("Client CA[\(index)]: \(summary)")
+			}
+		}
 
-		// Bind to localhost only - only allow TAK clients on the same device
-		parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
-			host: NWEndpoint.Host("127.0.0.1"),
-			port: NWEndpoint.Port(integerLiteral: UInt16(port))
-		)
+		let parameters: NWParameters
+		do {
+			parameters = try Self.makeTLSParameters(identity: identity, clientCAs: clientCAs, port: port, queue: queue)
+		} catch {
+			lastError = error.localizedDescription
+			enabled = false
+			throw error
+		}
 
 		// Create and configure listener
 		do {
 			listener = try NWListener(using: parameters)
 		} catch {
-			lastError = "Failed to create listener: \(error.localizedDescription)"
+			lastError = TAKServerError.listenerFailed(error.localizedDescription).localizedDescription
 			Logger.tak.error("Failed to create TAK listener: \(error.localizedDescription)")
 			enabled = false
 			throw error
 		}
+		listeningPort = port
 
 		// Set up state handler
 		listener?.stateUpdateHandler = { [weak self] state in
@@ -430,10 +497,73 @@ final class TAKServerManager: ObservableObject {
 		listener?.start(queue: queue)
 	}
 
+	/// The listener's TLS setup. The server presents `identity`, requires a client certificate,
+	/// and accepts it only if it chains to one of `clientCAs` (and nothing else: not the system's
+	/// roots) and is valid for client authentication. A client with no certificate, or with one
+	/// from another CA, fails the handshake.
+	nonisolated static func makeTLSParameters(identity: SecIdentity, clientCAs: [SecCertificate], port: Int, queue: DispatchQueue) throws -> NWParameters {
+		let tlsOptions = NWProtocolTLS.Options()
+
+		guard let secIdentity = sec_identity_create(identity) else {
+			Logger.tak.error("Failed to create sec_identity from server identity")
+			throw TAKServerError.tlsConfigurationFailed
+		}
+		sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, secIdentity)
+
+		// Set minimum TLS version to 1.2 (TAK standard)
+		sec_protocol_options_set_min_tls_protocol_version(tlsOptions.securityProtocolOptions, .TLSv12)
+
+		// Ask for, and require, a client certificate.
+		sec_protocol_options_set_peer_authentication_required(tlsOptions.securityProtocolOptions, true)
+
+		let trustRoots = clientCAs as CFArray
+		sec_protocol_options_set_verify_block(
+			tlsOptions.securityProtocolOptions,
+			{ _, secTrust, completion in
+				let trust = sec_trust_copy_ref(secTrust).takeRetainedValue()
+				completion(Self.isAcceptedClient(trust, anchors: trustRoots))
+			},
+			queue
+		)
+
+		// TCP options
+		let tcpOptions = NWProtocolTCP.Options()
+		tcpOptions.enableKeepalive = true
+		tcpOptions.keepaliveIdle = 60
+
+		let parameters = NWParameters(tls: tlsOptions, tcp: tcpOptions)
+		parameters.allowLocalEndpointReuse = true
+
+		// Bind to localhost only - only allow TAK clients on the same device
+		parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
+			host: NWEndpoint.Host("127.0.0.1"),
+			port: NWEndpoint.Port(integerLiteral: UInt16(port))
+		)
+		return parameters
+	}
+
+	/// Whether a connecting client's certificate chain is one the server accepts: it ends at one of
+	/// `anchors` and passes Apple's checks for a TLS client certificate (dates, signatures, key
+	/// usage and the clientAuth purpose).
+	nonisolated static func isAcceptedClient(_ trust: SecTrust, anchors: CFArray) -> Bool {
+		// SSL policy with server=false checks a client certificate (clientAuth purpose).
+		SecTrustSetPolicies(trust, SecPolicyCreateSSL(false, nil))
+		SecTrustSetAnchorCertificates(trust, anchors)
+		SecTrustSetAnchorCertificatesOnly(trust, true)
+		var error: CFError?
+		let isValid = SecTrustEvaluateWithError(trust, &error)
+		if let error {
+			Logger.tak.error("Client cert validation error: \(error.localizedDescription)")
+		}
+		Logger.tak.info("Client certificate validation: \(isValid ? "passed" : "failed")")
+		return isValid
+	}
+
 	/// Stop the TAK server
 	func stop() {
 		Logger.tak.info("Stopping TAK Server")
 
+		lifecycle += 1
 		listener?.cancel()
 		listener = nil
 
@@ -465,19 +595,148 @@ final class TAKServerManager: ObservableObject {
 		try await start()
 	}
 
+	/// Makes this install's certificates if needed.
+	/// - Returns: whether a new set was made, and whether it replaced an earlier one, which data
+	///   packages already shared need.
+	nonisolated private static func ensureCertificates(_ certificates: TAKCertificateManager, eraseCount: Int) throws -> (made: Bool, replaced: Bool) {
+		let hadSet = certificates.hasGeneratedCertificates
+		let made = try certificates.ensureGeneratedCertificates(eraseCount: eraseCount)
+		return (made, made && hadSet)
+	}
+
+	/// Before a data package is made: makes this install's certificates if there are none yet or
+	/// they're due for renewal, and a running server picks up new ones. New ones in place of a set
+	/// are recorded as on a start, but without the notification: this runs from the TAK Server
+	/// screen, which shows the notice until the new package is saved.
+	func ensureCertificatesForDataPackage(certificates: TAKCertificateManager = .shared) async throws {
+		// Clear App Data meanwhile throws the new set away rather than keeping it.
+		let eraseCount = certificates.eraseCount
+		let made = try await Task.detached(priority: .userInitiated) {
+			try TAKServerManager.ensureCertificates(certificates, eraseCount: eraseCount)
+		}.value
+		if made.replaced {
+			certificatesWereRenewed(certificates, notify: false)
+		}
+		if made.made {
+			await restartIfRunning()
+		}
+	}
+
+	/// The new data package is saved, so the renewal notice has done its job.
+	func dataPackageWasSaved() {
+		certificatesRenewed = false
+	}
+
+	/// New certificates in place of expiring ones: TAK apps need the new data package, so say so
+	/// once, here and on the TAK Server screen, unless only the user's own certificates are in use.
+	private func certificatesWereRenewed(_ certificates: TAKCertificateManager, notify: Bool = true) {
+		Logger.tak.info("Made new TAK certificates in place of expiring ones")
+		guard !(certificates.hasCustomServerCertificate() && certificates.hasClientCACertificate()) else { return }
+		certificatesRenewed = true
+		guard notify else { return }
+		let manager = LocalNotificationManager()
+		manager.notifications.append(Notification(
+			id: "tak.certificates.renewed",
+			title: String(localized: "TAK Certificates Renewed"),
+			subtitle: String(localized: "TAK Server"),
+			content: String(localized: "Download the new data package in Settings → TAK Server and import it in iTAK. The old one no longer connects."),
+			target: "tak",
+			path: "meshtastic:///settings/tak"
+		))
+		manager.schedule()
+	}
+
+	/// While the server runs, makes new certificates once they're within the renewal margin of
+	/// expiring, or if they aren't valid yet, and restarts the server on them. Checked whenever the
+	/// app comes to the front. The new set is made first: if it can't be, the server and the TAK
+	/// apps connected to it carry on with the set in use while that's valid, and `lastError` says why.
+	func renewCertificatesIfDue(
+		expertMode: Bool = TAKServerManager.storedExpertMode,
+		certificates: TAKCertificateManager = .shared,
+		now: Date = Date()
+	) async {
+		guard listener != nil, !isStarting, !isRenewing, certificates.generatedCertificatesNeedRenewal(now: now) else { return }
+		Logger.tak.info("TAK certificates are due for renewal")
+		isRenewing = true
+		defer { isRenewing = false }
+		let startedLifecycle = lifecycle
+		// Clear App Data meanwhile throws the new set away.
+		let eraseCount = certificates.eraseCount
+		let made = await Task.detached(priority: .userInitiated) {
+			Result { try TAKServerManager.ensureCertificates(certificates, eraseCount: eraseCount) }
+		}.value
+		if case .success(let result) = made, result.replaced, certificates.eraseCount == eraseCount {
+			certificatesWereRenewed(certificates)
+		}
+		// Stopped or restarted meanwhile: a start uses the set that's stored now.
+		guard startedLifecycle == lifecycle, listener != nil else { return }
+		switch made {
+		case .success(let result):
+			// Not made here: a data package or a reset made it, and restarted the server on it.
+			guard result.made else { return }
+			Logger.tak.info("Restarting the TAK Server on its new certificates")
+			stop()
+			do {
+				try await start(expertMode: expertMode, certificates: certificates, port: listeningPort)
+			} catch {
+				Logger.tak.error("Failed to restart TAK Server with new certificates: \(error.localizedDescription)")
+			}
+		case .failure(let error):
+			guard certificates.hasUsableGeneratedCertificates(now: now) else {
+				// Nothing valid left to run on: off, as a start in this state would be.
+				Logger.tak.error("Couldn't renew the TAK certificates, and the current ones aren't valid: \(error.localizedDescription)")
+				stop()
+				lastError = TAKServerError.certificateSetupFailed(error.localizedDescription).localizedDescription
+				enabled = false
+				return
+			}
+			Logger.tak.error("Couldn't renew the TAK certificates, keeping the server on the current ones: \(error.localizedDescription)")
+			renewalFailure = TAKServerError.certificateRenewalFailed(error.localizedDescription).localizedDescription
+			lastError = renewalFailure
+		}
+	}
+
+	/// After the certificates change: a running server picks up the new ones, and connected
+	/// TAK apps are dropped (the old ones may no longer be accepted).
+	func restartIfRunning() async {
+		guard listener != nil else { return }
+		do {
+			try await restart()
+		} catch {
+			Logger.tak.error("Failed to restart TAK Server: \(error.localizedDescription)")
+		}
+	}
+
+	/// Clear App Data: stops the server, turns it off, and removes every TAK certificate, the
+	/// saved routes and any data package left behind. Turning it on again makes new certificates,
+	/// so TAK apps need a new data package.
+	func eraseAllData(certificates: TAKCertificateManager = .shared) {
+		stop()
+		enabled = false
+		certificatesRenewed = false
+		offlineQueue.removeAll()
+		bridge = nil
+		certificates.eraseAll()
+		TAKDataPackageGenerator.removeLeftoverPackages()
+		RouteDataPackageGenerator.removeSavedRoutes()
+	}
+
 	// MARK: - State Handling
 
 	private func handleListenerState(_ state: NWListener.State) {
 		switch state {
 		case .ready:
 			isRunning = true
-			lastError = nil
-			Logger.tak.info("TAK Server listening on port \(self.port)")
+			lastError = renewalFailure
+			Logger.tak.info("TAK Server listening on port \(self.listeningPort)")
 
 		case .failed(let error):
 			isRunning = false
 			lastError = error.localizedDescription
 			enabled = false
+			// Let go of the failed listener, so a later start can make a new one.
+			listener?.cancel()
+			listener = nil
 			Logger.tak.error("TAK Server failed: \(error.localizedDescription)")
 
 		case .cancelled:
@@ -666,6 +925,8 @@ final class TAKServerManager: ObservableObject {
 	/// Append a payload to the offline queue, pruning expired entries first
 	/// and enforcing the max-size cap by dropping the oldest entry.
 	private func enqueueOffline(_ payload: QueuedPayload) {
+		// Nothing to deliver to while the server is off; don't keep mesh traffic around for it.
+		guard listener != nil else { return }
 		let cutoff = Date().addingTimeInterval(-offlineQueueTTL)
 		offlineQueue.removeAll { $0.enqueuedAt < cutoff }
 		if offlineQueue.count >= offlineQueueMaxSize {
@@ -855,12 +1116,11 @@ final class TAKServerManager: ObservableObject {
 	/// Get server status description
 	var statusDescription: String {
 		if isRunning {
-			let mode = useTLS ? "TLS" : "TCP"
-			return "Running on port \(port) (\(mode))"
+			return String(localized: "Running on 127.0.0.1:\(listeningPort) (mTLS)")
 		} else if let error = lastError {
-			return "Error: \(error)"
+			return String(localized: "Error: \(error)")
 		} else {
-			return "Stopped"
+			return String(localized: "Stopped")
 		}
 	}
 }

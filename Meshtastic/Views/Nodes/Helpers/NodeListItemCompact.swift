@@ -118,7 +118,7 @@ struct NodeListItemCompact: View {
 		// The signing state shows only as the glyph beside the name, so VoiceOver announces it in the
 		// compact list too — affirmative only, never for unsigned nodes.
 		if summary.hasXeddsaSigned {
-			desc += ", " + "Signed node".localized
+			desc += ", " + "Signed messages".localized
 		}
 		return desc
 	}

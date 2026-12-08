@@ -316,6 +316,13 @@ class AccessoryManager: ObservableObject, MqttClientProxyManagerDelegate {
 	/// fresh app launch clears this.
 	var autoReconnectSuspendedForSession = false
 	var userRequestedConnectionCancellation = false
+	/// This connection's radio sent its record while the store held another radio's data that
+	/// couldn't be backed up (see `defensiveResetIfForeignDatabase`): nothing more it sends is
+	/// taken in, so none of it lands on that data. Cleared by the next connect.
+	var refusesRadioData = false
+	/// The decision on the store for a radio that has just identified itself, while it runs
+	/// (see `handleMyInfo`): a later my-node-info waits for it rather than deciding alongside.
+	var storeIdentityDecision: Task<Bool, Never>?
 
 	/// True while a device switch (backup → clear → restore → connect) is in flight.
 	/// Suppresses the discovery restart in `closeConnection()` and auto-connect on
@@ -897,6 +904,7 @@ class AccessoryManager: ObservableObject, MqttClientProxyManagerDelegate {
 			  await active.connection.isConnected else {
 			throw AccessoryError.connectionFailed("Not connected to any device")
 		}
+		noteSentAdminRequest(data)
 		try await active.connection.send(data)
 		if let debugDescription {
 			Logger.transport.info("📻 \(debugDescription, privacy: .public)")
@@ -912,6 +920,10 @@ class AccessoryManager: ObservableObject, MqttClientProxyManagerDelegate {
 		case .data(let fromRadio):
 			guard !shouldIgnoreTransientEvent else {
 				Logger.transport.debug("[Accessory] Dropping data event during disconnect teardown")
+				return
+			}
+			guard !refusesRadioData else {
+				Logger.transport.debug("[Accessory] Dropping data from a radio whose data can't be taken in")
 				return
 			}
 			// Logger.transport.info("✅ [Accessory] didReceive: \(fromRadio.payloadVariant.debugDescription)")

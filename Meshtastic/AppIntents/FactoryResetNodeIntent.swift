@@ -10,6 +10,8 @@ import AppIntents
 
 struct FactoryResetNodeIntent: AppIntent {
 	static let title: LocalizedStringResource = "Factory Reset"
+	// Changes the radio or its settings, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 	static let description: IntentDescription = "Perform a factory reset on the node you are connected to"
 	@Parameter(title: "Hard Reset", description: "In addition to Config, Keys and BLE bonds will be wiped", default: false)
 	var hardReset: Bool

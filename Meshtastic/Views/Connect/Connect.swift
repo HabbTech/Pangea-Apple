@@ -1033,45 +1033,119 @@ func performRadioSwitch(_ device: Device, isSwitchingRadio: Binding<Bool>, acces
 	)
 }
 
+/// The radio whose data is in the store, for the copy taken before the store is cleared.
+struct OutgoingRadio: Equatable {
+	let nodeNum: Int64
+	let deviceId: Data?
+	/// The store has the radio's own record (`MyInfoEntity`), so the copy has to as well.
+	let hasRecord: Bool
+}
+
+enum OutgoingRadioLookup: Equatable {
+	case radio(OutgoingRadio)
+	/// No radio's record and no messages: a copy would keep nothing.
+	case nothingToKeep
+	/// Messages, but no record of the radio they came from and no radio in use to file them under.
+	case unknown
+}
+
+/// Which radio the store's data belongs to: the one in use, when the store has its record;
+/// otherwise the one it has a record of (the one last connected over the preferred link
+/// first). With no record at all, the one in use, as long as there are messages to keep.
+@MainActor
+func outgoingRadio(currentNodeNum: Int64?, preferredPeripheralId: String, in context: ModelContext) -> OutgoingRadioLookup {
+	let infos = ((try? context.fetch(FetchDescriptor<MyInfoEntity>())) ?? []).sorted { $0.myNodeNum < $1.myNodeNum }
+	if let currentNodeNum, let info = infos.first(where: { $0.myNodeNum == currentNodeNum }) {
+		return .radio(OutgoingRadio(nodeNum: currentNodeNum, deviceId: info.deviceId, hasRecord: true))
+	}
+	if let info = infos.first(where: { $0.peripheralId == preferredPeripheralId }) ?? infos.first {
+		return .radio(OutgoingRadio(nodeNum: info.myNodeNum, deviceId: info.deviceId, hasRecord: true))
+	}
+	// A count that fails reads as messages: nothing is cleared on a guess.
+	let hasMessages = ((try? context.fetchCount(FetchDescriptor<MessageEntity>())) ?? 1) > 0
+	guard hasMessages else { return .nothingToKeep }
+	if let currentNodeNum {
+		return .radio(OutgoingRadio(nodeNum: currentNodeNum, deviceId: nil, hasRecord: false))
+	}
+	return .unknown
+}
+
+/// Saves a copy of the store's radio before a switch or a restore clears the store. Nil when the
+/// store may be cleared; otherwise the message saying why it mustn't be, and the caller stops
+/// before the clear. Restoring that same radio's own backup (Backup Management) keeps a copy of
+/// the store aside instead, since the restore puts the backup in place of what's there now.
+@MainActor
+func saveStoreBeforeClearing(
+	currentNodeNum: Int64?,
+	targetNodeNum: Int64?,
+	preferredPeripheralId: String,
+	context: ModelContext,
+	backups: NodeBackupManager,
+	nodeName: (Int64) -> String?
+) async -> String? {
+	switch outgoingRadio(currentNodeNum: currentNodeNum, preferredPeripheralId: preferredPeripheralId, in: context) {
+	case .nothingToKeep:
+		Logger.backup.info("💾 Nothing in the store to keep; no backup needed before clearing it")
+		return nil
+	case .unknown:
+		Logger.backup.warning("💾 The store has messages but no radio's record; not clearing it")
+		return String(localized: "Pangea couldn't tell which radio the messages on this phone came from, so it left them as they are.")
+	case .radio(let radio):
+		let result: NodeBackupResult
+		if radio.nodeNum == targetNodeNum {
+			Logger.backup.info("💾 Keeping a copy of node \(radio.nodeNum) before its own backup is restored over it")
+			result = await backups.keepCopyOfLiveStore(
+				forNode: radio.nodeNum, deviceId: radio.deviceId, nodeName: nodeName(radio.nodeNum),
+				verifyingRadioRecord: radio.hasRecord
+			)
+		} else {
+			Logger.backup.info("💾 Creating backup for current node \(radio.nodeNum) before restore")
+			result = await backups.createBackup(
+				forNode: radio.nodeNum, deviceId: radio.deviceId, nodeName: nodeName(radio.nodeNum),
+				verifyingRadioRecord: radio.hasRecord
+			)
+		}
+		switch result {
+		case .success(let entry):
+			Logger.backup.info("💾 Backup created: \(entry.fileSize) bytes for node \(radio.nodeNum)")
+			return nil
+		case .skipped(let reason):
+			Logger.backup.warning("💾 Backup skipped, so the store is left as it is: \(reason, privacy: .public)")
+			return String(localized: "Pangea couldn't save a copy of this radio's messages, so it left everything as it was. \(reason)")
+		case .noBackupFound:
+			return String(localized: "Pangea couldn't save a copy of this radio's messages, so it left everything as it was.")
+		}
+	}
+}
+
 // The caller resolves `currentNodeNum` BEFORE starting its switch flow. Re-deriving it
 // here broke after the switch began writing the target's num into preferredPeripheralNum
 // up front and disconnect nils activeDeviceNum — the "current" node resolved to the
 // target and the backup was silently skipped on every switch, losing everything written
 // since the previous backup.
+/// Flushes what's waiting to be saved and saves a copy of the store's radio (see
+/// `saveStoreBeforeClearing`). Nil when the store may be cleared; otherwise why it mustn't be.
 @MainActor
-func backupCurrentDatabase(forTargetNode targetNodeNum: Int64?, currentNodeNum: Int64?, accessoryManager: AccessoryManager) async {
-	let currentNodeName = currentNodeNum.flatMap { num in
-		accessoryManager.devices.first(where: { $0.num == num })?.longName
-	}
-
+func backupCurrentDatabase(forTargetNode targetNodeNum: Int64?, currentNodeNum: Int64?, accessoryManager: AccessoryManager) async -> String? {
 	await MeshPackets.shared.flushDebouncedSaves()
 	try? accessoryManager.context.save()
 
-	if let currentNodeNum, currentNodeNum != targetNodeNum {
-		Logger.backup.info("💾 Creating backup for current node \(currentNodeNum) before restore")
-		let backupResult = await NodeBackupManager.shared.createBackup(
-			forNode: currentNodeNum,
-			deviceId: accessoryManager.connectedDeviceId,
-			nodeName: currentNodeName
-		)
-		switch backupResult {
-		case .success(let entry):
-			Logger.backup.info("💾 Backup created: \(entry.fileSize) bytes for node \(currentNodeNum)")
-		case .skipped(let reason):
-			Logger.backup.warning("💾 Backup skipped: \(reason, privacy: .public)")
-		case .noBackupFound:
-			break
-		}
-	} else if currentNodeNum == targetNodeNum {
-		Logger.backup.info("💾 Skipping current backup because target backup is for the active node")
-	} else {
-		Logger.backup.warning("💾 No current node num — skipping backup")
-	}
+	return await saveStoreBeforeClearing(
+		currentNodeNum: currentNodeNum,
+		targetNodeNum: targetNodeNum,
+		preferredPeripheralId: UserDefaults.preferredPeripheralId,
+		context: ModelContext(accessoryManager.context.container),
+		backups: .shared,
+		nodeName: { num in accessoryManager.devices.first(where: { $0.num == num })?.longName }
+	)
 }
 
+/// Backup Management's restore: a copy of the store's radio, then the clear and the restore.
+/// Nothing is cleared without the copy.
 @MainActor
 func backupCurrentAndRestoreDatabase(
 	forNode targetNodeNum: Int64?,
+	restoreKey: String? = nil,
 	currentNodeNum: Int64?,
 	accessoryManager: AccessoryManager,
 	appState: AppState,
@@ -1079,18 +1153,54 @@ func backupCurrentAndRestoreDatabase(
 	selectedTab: NavigationState.Tab,
 	disconnectCurrentDevice: Bool = false
 ) async -> NodeBackupResult {
-	await backupCurrentDatabase(forTargetNode: targetNodeNum, currentNodeNum: currentNodeNum, accessoryManager: accessoryManager)
-
+	// Let go of the radio before the copy, so nothing it sends lands between the copy and the
+	// clear. If no copy can be made, it's connected again and nothing else has changed.
+	let previousDevice = accessoryManager.activeConnection?.device
 	if disconnectCurrentDevice, accessoryManager.allowDisconnect {
 		Logger.backup.info("💾 Disconnecting current device before restore")
 		try? await accessoryManager.disconnect()
 	}
 
+	if let refusal = await backupCurrentDatabase(forTargetNode: targetNodeNum, currentNodeNum: currentNodeNum, accessoryManager: accessoryManager) {
+		if disconnectCurrentDevice, let previousDevice, !accessoryManager.isConnected {
+			Task { try? await accessoryManager.connect(to: previousDevice) }
+		}
+		return .skipped(reason: refusal)
+	}
+
+	return await clearAndRestoreDatabase(
+		forNode: targetNodeNum,
+		restoreKey: restoreKey,
+		accessoryManager: accessoryManager,
+		appState: appState,
+		router: router,
+		selectedTab: selectedTab
+	)
+}
+
+/// Clears the store and restores the target's backup into it. Only once the store's radio has
+/// a copy (`backupCurrentDatabase`), or has nothing to keep. Also the clear the reset for a
+/// different radio does once that radio has said who it is (see
+/// `AccessoryManager.defensiveResetIfForeignDatabase`), with no window to change tab in.
+/// - Parameter targetDeviceId: the target's `MyNodeInfo.device_id` when known, so a renumbered
+///   radio's backup, filed under its device id and an earlier number, is the one restored.
+@MainActor
+func clearAndRestoreDatabase(
+	forNode targetNodeNum: Int64?,
+	targetDeviceId: Data? = nil,
+	restoreKey: String? = nil,
+	accessoryManager: AccessoryManager,
+	appState: AppState,
+	router: Router?,
+	selectedTab: NavigationState.Tab?
+) async -> NodeBackupResult {
 	// Every window drops the detail views that are about to point at a destroyed
 	// store. Only the window that started the switch changes tab.
 	appState.sceneRouters.popAllStacks()
-	router.popAllStacks()
-	router.selectedTab = selectedTab
+	router?.popAllStacks()
+	if let router, let selectedTab {
+		router.selectedTab = selectedTab
+	}
 
 	// Unmount every @Query holder (the gate replaces the tree AND the query-owning wrappers —
 	// see ContentView.gatedContent / EventFirmwareTintScope) before touching the store. Stale
@@ -1145,6 +1255,9 @@ func backupCurrentAndRestoreDatabase(
 		// observer bridge).
 		accessoryManager.rebindToCurrentContainer()
 	}
+	// What lands in the store from here is a new run; a restore below starts one of its own, with
+	// the copy it brings back at its start.
+	NodeBackupManager.shared.liveStoreWasEmptied()
 
 	// The restore imports the backup's object graph into the SAME live container. With no
 	// resolvable target node (first connect to a never-seen radio) there is no backup, and
@@ -1153,6 +1266,8 @@ func backupCurrentAndRestoreDatabase(
 	if let targetNodeNum {
 		restoreResult = await NodeBackupManager.shared.restoreFromBackup(
 			forNode: targetNodeNum,
+			deviceId: targetDeviceId,
+			key: restoreKey,
 			into: PersistenceController.shared.container
 		)
 	} else {
@@ -1175,40 +1290,43 @@ func backupCurrentAndRestoreDatabase(
 /// Handles the full node-switch lifecycle: backup, clear, restore, connect.
 ///
 /// Flow:
-/// 1. Capture current node number
-/// 2. Flush pending writes
-/// 3. Create backup of current node's database (full SQLite file copy)
-/// 4. Disconnect from current device
+/// 1. Capture current and target node numbers
+/// 2. Disconnect from current device
+/// 3. Flush pending writes and back up the current node's database (full SQLite file copy),
+///    checked before anything is cleared. Without that copy the switch stops here and nothing
+///    changes: the store, the preferred radio and the radio itself stay as they were.
+/// 4. Record the target as the preferred radio
 /// 5. Clear database via MeshPackets actor (empties @Query results safely)
-/// 6. Swap database files and recreate ModelContainer (full restore)
-/// 7. Trigger UI reset so views rebind to the new container
+/// 6. Restore the target's backup into the same container
+/// 7. Trigger UI reset so views rebind
 /// 8. Connect to new device (radio sends updates on top of restored data)
+///
+/// The radio whose data is in the store, over any link (Bluetooth and Wi-Fi, say), is only
+/// reconnected: clearing would put an older backup in its data's place. When the target can't be
+/// told before connecting (a radio with no backup here, serial, an address), nothing is cleared
+/// up front: the radio is connected, and the decision is made once it has said who it is (see
+/// `AccessoryManager.defensiveResetIfForeignDatabase`): the store's own radio keeps the store,
+/// a different one has the store backed up, cleared and its own backup restored.
+/// - Returns: nil, or why the switch stopped before the clear (also shown as the connection
+///   error).
 @MainActor
+@discardableResult
 func switchToDevice(
 	_ device: Device,
 	accessoryManager: AccessoryManager,
 	appState: AppState,
 	router: Router,
 	onRestoreComplete: (@MainActor () -> Void)? = nil
-) async {
-	let resolvedTargetNodeNum = await NodeBackupManager.shared.resolveNodeNum(forPeripheralId: device.id.uuidString)
+) async -> String? {
+	// Only a Bluetooth id names a radio: a serial port or an address can have another radio on it.
+	let resolvedTargetNodeNum = device.transportType == .ble
+		? await NodeBackupManager.shared.resolveNodeNum(forPeripheralId: device.id.uuidString) : nil
 	let targetNodeNum = device.num ?? resolvedTargetNodeNum
 	let currentNodeNum = accessoryManager.activeDeviceNum ?? {
 		let num = Int64(UserDefaults.preferredPeripheralNum)
 		return num > 0 ? num : nil
 	}()
 	Logger.backup.info("💾 Node switch — current: \(currentNodeNum.map { String($0) } ?? "nil", privacy: .public), target: \(targetNodeNum.map { String($0) } ?? "unknown", privacy: .public)")
-
-	// The user's explicit choice IS the new preferred radio — record it at switch
-	// initiation, not only deep in the connect flow (Step 5 writes it again on success).
-	// When it moved only on a fully-successful connect, any failed switch left the OLD
-	// preferred in place, so the error-path auto-reconnect bounced back to the previous
-	// radio instead of retrying the node the user asked for — and that reconnect
-	// (a plain connect, no clear) dumped the previous radio's nodes on top of the target's
-	// freshly restored database. The node num moves with it (0 = unknown for a never-seen
-	// radio) so nothing keyed on the num keeps pointing at the abandoned node.
-	UserDefaults.preferredPeripheralId = device.id.uuidString
-	UserDefaults.preferredPeripheralNum = Int(targetNodeNum ?? 0)
 
 	// Mark the switch in flight so the disconnect's teardown doesn't re-arm discovery and
 	// auto-connect can't launch a second connect + node dump while the store is mid-reset.
@@ -1222,17 +1340,59 @@ func switchToDevice(
 		}
 	}
 
-	// 4. Disconnect from current device
+	// Disconnect from current device, before the copy, so nothing lands between it and the clear.
 	if accessoryManager.allowDisconnect {
 		try? await accessoryManager.disconnect()
 	}
 
-	// Clear (always) and restore (when the target has a backup). Runs even when the target
-	// node number is unknown — a switch to a never-seen radio previously skipped the clear
-	// and dumped the new radio's nodes on top of the old radio's data.
-	let restoreResult = await backupCurrentAndRestoreDatabase(
+	if storeHoldsRadio(nodeNum: targetNodeNum, device: device, in: ModelContext(accessoryManager.context.container)) {
+		Logger.backup.info("💾 Target is the radio already in the store; reconnecting without clearing it")
+		UserDefaults.preferredPeripheralId = device.id.uuidString
+		onRestoreComplete?()
+		do {
+			try await accessoryManager.connect(to: device, refreshDeviceHardwareFromAPI: true)
+		} catch {
+			Logger.backup.error("💾 Failed to connect to target: \(error.localizedDescription, privacy: .public)")
+		}
+		return nil
+	}
+
+	guard let targetNodeNum else {
+		// Who this is isn't known until it has connected. Nothing is cleared now: the reset at
+		// my-node-info decides, with a checked copy first and this radio's own backup after.
+		Logger.backup.info("💾 Target radio isn't known before connecting; the store is decided once it has identified itself")
+		UserDefaults.preferredPeripheralId = device.id.uuidString
+		UserDefaults.preferredPeripheralNum = 0
+		onRestoreComplete?()
+		do {
+			try await accessoryManager.connect(to: device, refreshDeviceHardwareFromAPI: true)
+		} catch {
+			Logger.backup.error("💾 Failed to connect to target: \(error.localizedDescription, privacy: .public)")
+		}
+		return nil
+	}
+
+	// Nothing is cleared until the store's radio has a copy that was checked.
+	if let refusal = await backupCurrentDatabase(forTargetNode: targetNodeNum, currentNodeNum: currentNodeNum, accessoryManager: accessoryManager) {
+		onRestoreComplete?()
+		accessoryManager.lastConnectionError = BackupError.notSaved(refusal)
+		return refusal
+	}
+
+	// The user's explicit choice IS the new preferred radio — record it before the clear, not
+	// only deep in the connect flow (handleMyInfo writes the num again on success).
+	// When it moved only on a fully-successful connect, any failed switch left the OLD
+	// preferred in place, so the error-path auto-reconnect bounced back to the previous
+	// radio instead of retrying the node the user asked for — and that reconnect
+	// (a plain connect, no clear) dumped the previous radio's nodes on top of the target's
+	// freshly restored database. The node num moves with it (0 = unknown for a never-seen
+	// radio) so nothing keyed on the num keeps pointing at the abandoned node.
+	UserDefaults.preferredPeripheralId = device.id.uuidString
+	UserDefaults.preferredPeripheralNum = Int(targetNodeNum)
+
+	// Clear, and restore the target's backup.
+	let restoreResult = await clearAndRestoreDatabase(
 		forNode: targetNodeNum,
-		currentNodeNum: currentNodeNum,
 		accessoryManager: accessoryManager,
 		appState: appState,
 		router: router,
@@ -1240,27 +1400,48 @@ func switchToDevice(
 	)
 	switch restoreResult {
 	case .success:
-		Logger.backup.info("💾 Backup restored for target node \(targetNodeNum.map { String($0) } ?? "?", privacy: .public)")
+		Logger.backup.info("💾 Backup restored for target node \(targetNodeNum, privacy: .public)")
 	case .skipped(let reason):
 		Logger.backup.warning("💾 Restore skipped: \(reason, privacy: .public)")
 	case .noBackupFound:
-		Logger.backup.info("💾 No backup for target node \(targetNodeNum.map { String($0) } ?? "unknown", privacy: .public) — radio will populate fresh data")
+		Logger.backup.info("💾 No backup for target node \(targetNodeNum, privacy: .public) — radio will populate fresh data")
 	}
 
 	onRestoreComplete?()
 
 	// 8. Clear notifications and connect to new device
-	clearNotifications()
-	// Pangea: the old radio's invites, sent-card records and pending name don't carry over.
-	RadioPairing.clearRadioState()
-	// clearRadioState zeroes the badges, but the database restored above may hold unread messages.
-	appState.refreshBadgeCount(context: accessoryManager.context)
+	finishRadioChange(accessoryManager: accessoryManager, appState: appState)
 	do {
 		try await accessoryManager.connect(to: device, refreshDeviceHardwareFromAPI: true)
 		Logger.backup.info("💾 Connected to target device successfully")
 	} catch {
 		Logger.backup.error("💾 Failed to connect to target: \(error.localizedDescription, privacy: .public)")
 	}
+	return nil
+}
+
+/// What goes with the old radio once another's data is in the store: its notifications, and
+/// (Pangea) its invites, sent-card records and pending name. The badges are zeroed and counted
+/// again, since the backup restored may hold unread messages.
+@MainActor
+func finishRadioChange(accessoryManager: AccessoryManager, appState: AppState) {
+	clearNotifications()
+	RadioPairing.clearRadioState()
+	appState.refreshBadgeCount(context: accessoryManager.context)
+}
+
+/// Whether the target of a switch is the radio whose data is in the store, decided from the
+/// store's own record of its radio (`MyInfoEntity`), never from which radio is connected or
+/// preferred: by node number when the target's is known, and for Bluetooth by the peripheral
+/// id the record was made over (iOS names one radio by it; a serial port or an address can
+/// have another radio on it). Unknown is never the same.
+@MainActor
+func storeHoldsRadio(nodeNum: Int64?, device: Device, in context: ModelContext) -> Bool {
+	let infos = (try? context.fetch(FetchDescriptor<MyInfoEntity>())) ?? []
+	if let nodeNum, infos.contains(where: { $0.myNodeNum == nodeNum }) {
+		return true
+	}
+	return device.transportType == .ble && infos.contains { $0.peripheralId == device.id.uuidString }
 }
 
 // MARK: - Nymea (mPWRD-OS) discovery row

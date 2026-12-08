@@ -46,8 +46,12 @@ struct GeoBounds: Equatable, Sendable {
 struct PMTilesHeader {
 	let rootDirOffset: UInt64
 	let rootDirLength: UInt64
+	let metadataOffset: UInt64
+	let metadataLength: UInt64
 	let leafDirOffset: UInt64
+	let leafDirLength: UInt64
 	let tileDataOffset: UInt64
+	let tileDataLength: UInt64
 	let internalCompression: PMTilesCompression
 	let tileCompression: PMTilesCompression
 	let tileType: PMTilesTileType
@@ -69,6 +73,19 @@ final class PMTilesArchive {
 	private var rootEntries: [Entry]?
 	/// Small LRU-ish cache of decoded leaf directories keyed by their byte offset.
 	private var leafCache: [UInt64: [Entry]] = [:]
+	private var cachedLeafEntries = 0
+
+	/// The most a directory may take, read or inflated. A map made in the app keeps every tile
+	/// in its root directory, at most `PMTilesExtractor.maxTiles` of them, a few MB.
+	static let maxDirectoryBytes = 16 << 20
+	/// The most entries a directory may hold.
+	static let maxDirectoryEntries = 1_000_000
+	/// The most a tile may take, read or inflated. Map and terrain tiles are well under 1 MB.
+	static let maxTileBytes = 4 << 20
+	/// Highest zoom a tile id can be worked out for without overflowing 64 bits.
+	static let maxZoom: UInt8 = 31
+	/// Leaf directory entries kept cached at once, across every leaf.
+	private static let maxCachedLeafEntries = 2_000_000
 
 	/// A PMTiles directory entry. Exposed (alongside the static (de)serialization
 	/// helpers below) so `PMTilesExtractor` can reuse the exact same format logic.
@@ -105,6 +122,46 @@ final class PMTilesArchive {
 		return parseHeader(data)
 	}
 
+	/// Whether the sections the header names lie inside the file, and the root directory reads
+	/// and points only inside them, within the limits the reader keeps to. Run on a map file
+	/// from outside the app before it's kept, so a broken or crafted one is turned away then
+	/// rather than failing every time the map draws it.
+	static func hasSoundLayout(url: URL, header: PMTilesHeader, fileSize: UInt64) -> Bool {
+		func fits(_ offset: UInt64, _ length: UInt64, in size: UInt64) -> Bool {
+			let (end, overflow) = offset.addingReportingOverflow(length)
+			return !overflow && end <= size
+		}
+		guard fits(header.rootDirOffset, header.rootDirLength, in: fileSize),
+			  fits(header.metadataOffset, header.metadataLength, in: fileSize),
+			  fits(header.leafDirOffset, header.leafDirLength, in: fileSize),
+			  fits(header.tileDataOffset, header.tileDataLength, in: fileSize),
+			  header.rootDirLength <= UInt64(maxDirectoryBytes) else { return false }
+		// An empty map has nothing more to read.
+		guard header.rootDirLength > 0 else { return true }
+
+		guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+		defer { try? handle.close() }
+		let rootLength = Int(header.rootDirLength)
+		guard (try? handle.seek(toOffset: header.rootDirOffset)) != nil,
+			  let raw = try? handle.read(upToCount: rootLength), raw.count == rootLength else { return false }
+		let directory: Data?
+		switch header.internalCompression {
+		case .none: directory = raw
+		case .gzip: directory = gunzip(raw, limit: maxDirectoryBytes)
+		case .brotli, .zstd, .unknown: return false
+		}
+		guard let directory else { return false }
+		let entries = deserializeDirectory(directory)
+		guard !entries.isEmpty else { return false }
+		return entries.allSatisfy { entry in
+			guard entry.length > 0 else { return false }
+			if entry.runLength == 0 {
+				return entry.length <= maxDirectoryBytes && fits(entry.offset, UInt64(entry.length), in: header.leafDirLength)
+			}
+			return entry.length <= maxTileBytes && fits(entry.offset, UInt64(entry.length), in: header.tileDataLength)
+		}
+	}
+
 	// MARK: - Header
 
 	static func parseHeader(_ data: Data) -> PMTilesHeader? {
@@ -119,8 +176,12 @@ final class PMTilesArchive {
 		return PMTilesHeader(
 			rootDirOffset: u64(8),
 			rootDirLength: u64(16),
+			metadataOffset: u64(24),
+			metadataLength: u64(32),
 			leafDirOffset: u64(40),
+			leafDirLength: u64(48),
 			tileDataOffset: u64(56),
+			tileDataLength: u64(64),
 			internalCompression: PMTilesCompression(rawValue: data[97]) ?? .unknown,
 			tileCompression: PMTilesCompression(rawValue: data[98]) ?? .unknown,
 			tileType: PMTilesTileType(rawValue: data[99]) ?? .unknown,
@@ -138,7 +199,7 @@ final class PMTilesArchive {
 	/// Returns the raw tile payload for slippy-map coordinates (z, x, y), decompressed
 	/// if needed, or `nil` if the archive has no tile there.
 	func tileData(z: UInt8, x: UInt32, y: UInt32) -> Data? {
-		guard z >= header.minZoom, z <= header.maxZoom else { return nil }
+		guard z >= header.minZoom, z <= header.maxZoom, z <= Self.maxZoom else { return nil }
 		let tileID = PMTilesArchive.zxyToTileID(z: z, x: x, y: y)
 
 		var dirOffset = header.rootDirOffset
@@ -152,8 +213,9 @@ final class PMTilesArchive {
 			} else if let cached = cachedLeaf(at: dirOffset) {
 				entries = cached
 			} else {
-				guard let raw = slice(offset: dirOffset, length: UInt32(truncatingIfNeeded: dirLength)),
-					  let dir = decompress(raw, using: header.internalCompression) else { return nil }
+				guard dirLength <= UInt64(Self.maxDirectoryBytes),
+					  let raw = slice(offset: dirOffset, length: UInt32(dirLength)),
+					  let dir = decompress(raw, using: header.internalCompression, limit: Self.maxDirectoryBytes) else { return nil }
 				let parsed = PMTilesArchive.deserializeDirectory(dir)
 				cacheLeaf(parsed, at: dirOffset)
 				entries = parsed
@@ -169,8 +231,9 @@ final class PMTilesArchive {
 				dirLength = UInt64(entry.length)
 			} else {
 				let (tileOffset, overflow) = header.tileDataOffset.addingReportingOverflow(entry.offset)
-				guard !overflow, let raw = slice(offset: tileOffset, length: entry.length) else { return nil }
-				return decompress(raw, using: header.tileCompression)
+				guard !overflow, entry.length <= Self.maxTileBytes,
+					  let raw = slice(offset: tileOffset, length: entry.length) else { return nil }
+				return decompress(raw, using: header.tileCompression, limit: Self.maxTileBytes)
 			}
 		}
 		return nil
@@ -181,8 +244,9 @@ final class PMTilesArchive {
 	private func rootDirectory() -> [Entry] {
 		lock.lock(); defer { lock.unlock() }
 		if let cached = rootEntries { return cached }
-		guard let raw = slice(offset: header.rootDirOffset, length: UInt32(truncatingIfNeeded: header.rootDirLength)),
-			  let dir = decompress(raw, using: header.internalCompression) else {
+		guard header.rootDirLength <= UInt64(Self.maxDirectoryBytes),
+			  let raw = slice(offset: header.rootDirOffset, length: UInt32(header.rootDirLength)),
+			  let dir = decompress(raw, using: header.internalCompression, limit: Self.maxDirectoryBytes) else {
 			rootEntries = []
 			return []
 		}
@@ -198,8 +262,13 @@ final class PMTilesArchive {
 
 	private func cacheLeaf(_ entries: [Entry], at offset: UInt64) {
 		lock.lock(); defer { lock.unlock() }
-		if leafCache.count > 64 { leafCache.removeAll(keepingCapacity: true) } // crude bound
+		// Crude bounds: a few dozen leaves, and never more entries in all than a big leaf or two.
+		if leafCache.count > 64 || cachedLeafEntries + entries.count > Self.maxCachedLeafEntries {
+			leafCache.removeAll(keepingCapacity: true)
+			cachedLeafEntries = 0
+		}
 		leafCache[offset] = entries
+		cachedLeafEntries += entries.count
 	}
 
 	// MARK: - Byte access
@@ -229,7 +298,10 @@ final class PMTilesArchive {
 			return nil
 		}
 
-		guard let rawCount = varint(), let count = Int(exactly: rawCount), count > 0, count < 10_000_000 else { return [] }
+		// Every entry takes at least one byte in each of the four columns, so a count the
+		// bytes can't hold is a lie, and nothing is set aside for it.
+		guard let rawCount = varint(), let count = Int(exactly: rawCount), count > 0, count <= maxDirectoryEntries,
+			  count <= (data.count - pos) / 4 else { return [] }
 		var entries = [Entry](repeating: Entry(tileID: 0, offset: 0, length: 0, runLength: 0), count: count)
 
 		var lastID: UInt64 = 0
@@ -279,6 +351,7 @@ final class PMTilesArchive {
 		// Not an exact match: the run/leaf that could contain it is at `high` (= low - 1).
 		if high >= 0 {
 			let entry = entries[high]
+			guard entry.tileID <= tileID else { return nil }
 			if entry.runLength == 0 { return entry } // leaf pointer
 			if tileID - entry.tileID < UInt64(entry.runLength) { return entry }
 		}
@@ -290,8 +363,9 @@ final class PMTilesArchive {
 	/// Converts slippy-map (z, x, y) to the PMTiles Hilbert-curve tile id.
 	static func zxyToTileID(z: UInt8, x: UInt32, y: UInt32) -> UInt64 {
 		// Tiles in all lower zooms: sum_{i=0}^{z-1} 4^i = (4^z - 1) / 3.
+		// Wrapping arithmetic: past `maxZoom` the id is meaningless (callers stop there) but never traps.
 		var acc: UInt64 = 0
-		for i in 0..<UInt64(z) { acc += UInt64(1) << (2 * i) }
+		for i in 0..<UInt64(z) { acc &+= UInt64(1) << (2 * i) }
 
 		var rx: UInt32 = 0
 		var ry: UInt32 = 0
@@ -302,7 +376,7 @@ final class PMTilesArchive {
 		while s > 0 {
 			rx = (xx & s) > 0 ? 1 : 0
 			ry = (yy & s) > 0 ? 1 : 0
-			dValue += UInt64(s) * UInt64(s) * UInt64((3 &* rx) ^ ry)
+			dValue &+= UInt64(s) &* UInt64(s) &* UInt64((3 &* rx) ^ ry)
 			// Rotate the quadrant.
 			if ry == 0 {
 				if rx == 1 {
@@ -313,17 +387,18 @@ final class PMTilesArchive {
 			}
 			s /= 2
 		}
-		return acc + dValue
+		return acc &+ dValue
 	}
 
 	// MARK: - Decompression
 
-	private func decompress(_ data: Data, using compression: PMTilesCompression) -> Data? {
+	/// - Parameter limit: the most bytes the result may take; nil past it.
+	private func decompress(_ data: Data, using compression: PMTilesCompression, limit: Int) -> Data? {
 		switch compression {
 		case .none:
-			return data
+			return data.count <= limit ? data : nil
 		case .gzip:
-			return PMTilesArchive.gunzip(data)
+			return PMTilesArchive.gunzip(data, limit: limit)
 		case .brotli, .zstd, .unknown:
 			Logger.services.error("📦 [PMTiles] Unsupported compression \(compression.rawValue) — only none/gzip handled.")
 			return nil
@@ -332,10 +407,12 @@ final class PMTilesArchive {
 
 	/// Inflates a gzip member using Apple's Compression framework (which only does raw
 	/// DEFLATE), by parsing and skipping the gzip header and trailer.
-	static func gunzip(_ data: Data) -> Data? {
+	/// - Parameter limit: the most bytes the inflated data may take. The size the file states
+	///   for itself is only a first guess, and a member that inflates past the limit is refused.
+	static func gunzip(_ data: Data, limit: Int = maxTileBytes) -> Data? {
 		let bytes = [UInt8](data)
 		guard bytes.count >= 18, bytes[0] == 0x1F, bytes[1] == 0x8B, bytes[2] == 0x08 else {
-			return data // not gzip — assume already-raw payload
+			return data.count <= limit ? data : nil // not gzip — assume already-raw payload
 		}
 		var index = 10
 		let flags = bytes[3]
@@ -352,12 +429,14 @@ final class PMTilesArchive {
 		// ISIZE (uncompressed size mod 2^32) is the last 4 bytes, little-endian.
 		let isize = Int(bytes[bytes.count - 4]) | (Int(bytes[bytes.count - 3]) << 8)
 			| (Int(bytes[bytes.count - 2]) << 16) | (Int(bytes[bytes.count - 1]) << 24)
-		return rawInflate(deflate, hint: isize > 0 ? isize : deflate.count * 8)
+		let (scaled, overflow) = deflate.count.multipliedReportingOverflow(by: 8)
+		return rawInflate(deflate, hint: isize > 0 ? isize : (overflow ? limit : scaled), limit: limit)
 	}
 
-	private static func rawInflate(_ data: Data, hint: Int) -> Data? {
-		var capacity = max(hint, 4096)
-		for _ in 0..<6 { // grow if the hint was too small
+	private static func rawInflate(_ data: Data, hint: Int, limit: Int) -> Data? {
+		guard limit > 0 else { return nil }
+		var capacity = min(max(hint, 4096), limit)
+		while true {
 			let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
 			defer { dst.deallocate() }
 			let written = data.withUnsafeBytes { src -> Int in
@@ -365,9 +444,10 @@ final class PMTilesArchive {
 				return compression_decode_buffer(dst, capacity, base, data.count, nil, COMPRESSION_ZLIB)
 			}
 			if written > 0 && written < capacity { return Data(bytes: dst, count: written) }
-			if written == capacity { capacity *= 2; continue } // likely truncated — retry larger
-			return written > 0 ? Data(bytes: dst, count: written) : nil
+			guard written == capacity else { return nil }
+			// Filled the buffer, so it may have been cut short. Grow, but never past the limit.
+			guard capacity < limit else { return nil }
+			capacity = min(capacity * 2, limit)
 		}
-		return nil
 	}
 }

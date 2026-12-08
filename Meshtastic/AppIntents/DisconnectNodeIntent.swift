@@ -10,6 +10,8 @@ import AppIntents
 
 struct DisconnectNodeIntent: AppIntent {
 	static let title: LocalizedStringResource = "Disconnect Node"
+	// Changes the radio or its settings, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
 	static let description: IntentDescription = "Disconnect the currently connected node"
 

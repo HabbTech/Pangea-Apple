@@ -42,6 +42,9 @@ class Router: ObservableObject {
 
 	/// Opens a settings screen, optionally asking it to single out one control.
 	/// Any earlier request is dropped, so only the most recent navigation can scroll.
+	///
+	/// Not checked against Expert Mode like links are (`linkOpens`): only settings search calls
+	/// it, and search is Expert Mode's, and offers developer screens only where Settings lists them.
 	func navigate(toSetting setting: SettingsNavigationState, focusing field: FieldIdentity? = nil) {
 		settingsFieldFocus = field
 		settingsPath = [setting]
@@ -56,8 +59,28 @@ class Router: ObservableObject {
 	@Published
 	var discoveryShowHistory: Bool = false
 
+	/// A map file (offline map or overlay) handed to the app from outside, waiting on the user to say yes.
+	@Published
+	var pendingMapFile: URL?
+
+	/// Map files that arrived while another was being asked about or added, in the order they came.
+	private(set) var waitingMapFiles: [URL] = []
+
+	/// The map file the user said yes to, while it's being added.
+	private var addingMapFile: URL?
+
+	/// A map file the user agreed to add that couldn't be, and why.
+	struct MapImportFailure {
+		let isOfflineMap: Bool
+		let message: String
+	}
+
+	@Published
+	var mapImportFailure: MapImportFailure?
+
 	/// Computed property that assembles the individual per-tab properties into a `NavigationState`.
-	/// Provided for backward compatibility (e.g. tests) and convenience.
+	/// Provided for backward compatibility (e.g. tests) and convenience. Setting it opens any
+	/// screen: only tests and the performance run's launch state do; links go through `route`.
 	var navigationState: NavigationState {
 		get {
 			return NavigationState(
@@ -142,7 +165,15 @@ class Router: ObservableObject {
 		}.store(in: &cancellables)
 	}
 
-	func route(url: URL) {
+	/// - Parameters:
+	///   - expertMode: in standard mode a settings link opens only a screen standard mode lists;
+	///     any other lands on the Settings list (see `linkOpens`).
+	///   - developerBuild: whether this build shows the Developers section (debug and TestFlight).
+	func route(
+		url: URL,
+		expertMode: Bool = UserDefaults.expertModeEnabled,
+		developerBuild: Bool = Bundle.main.isDebug || Bundle.main.isTestFlight
+	) {
 		guard url.scheme == "meshtastic" else {
 			Logger.services.error("🛣 [App] Received routing URL \(url, privacy: .public) with invalid scheme. Ignoring route.")
 			return
@@ -161,7 +192,7 @@ class Router: ObservableObject {
 		} else if components.path == "/map" {
 			routeMap(components)
 		} else if components.path.hasPrefix("/settings") {
-			routeSettings(components)
+			routeSettings(components, expertMode: expertMode, developerBuild: developerBuild)
 		} else {
 			Logger.services.warning("🛣 [App] Failed to route url: \(url, privacy: .public)")
 		}
@@ -271,23 +302,82 @@ class Router: ObservableObject {
 		}
 	}
 
-	/// Imports a GeoJSON map overlay handed to the app as a file URL — e.g. via "Open in Meshtastic"
-	/// from the Share Sheet, the Files app, or a drag-and-drop — reusing the same pipeline as the
-	/// in-app file picker. Called from `onOpenURL` for file URLs, which is a distinct path from
-	/// `route(url:)` (that only handles `meshtastic://` scheme URLs).
+	/// Takes a map file (GeoJSON overlay or offline map) handed to the app as a file URL — e.g. via
+	/// "Open in Meshtastic" from the Share Sheet, the Files app, or a drag-and-drop — and, once the
+	/// user agrees, imports it through the same pipeline as the in-app file picker. Called from
+	/// `onOpenURL` for file URLs, which is a distinct path from `route(url:)` (that only handles
+	/// `meshtastic://` scheme URLs).
 	func importMapFile(url: URL) {
-		if OfflineMapImportValidator.format(for: url) != nil {
-			importOfflineMap(url: url)
+		// Pangea: anyone can AirDrop or share a map file, so it's only kept once the user agrees.
+		// One question at a time: a file that arrives meanwhile is asked about after the one
+		// before it is answered and, if it was a yes, added or turned away. The same file opened
+		// again while it waits is asked about once.
+		let known = [pendingMapFile, addingMapFile].compactMap { $0 } + waitingMapFiles
+		guard !known.contains(where: { $0.standardizedFileURL == url.standardizedFileURL }) else {
+			Logger.services.info("🗺️ [App] That map file is already waiting on the user.")
 			return
 		}
+		waitingMapFiles.append(url)
+		askAboutNextMapFile()
+	}
+
+	/// Puts the next waiting map file to the user once nothing is being asked about or added.
+	private func askAboutNextMapFile() {
+		guard pendingMapFile == nil, addingMapFile == nil, !waitingMapFiles.isEmpty else { return }
+		pendingMapFile = waitingMapFiles.removeFirst()
+	}
+
+	/// The question about `url` has its answer.
+	private func doneAsking(about url: URL) {
+		if pendingMapFile == url {
+			pendingMapFile = nil
+		} else {
+			waitingMapFiles.removeAll { $0 == url }
+		}
+	}
+
+	/// The user agreed to keep the map file they were asked about. The next file is asked about
+	/// once this one is added or turned away, so a failure isn't shown after another file's question.
+	func confirmMapFile(_ url: URL) {
+		doneAsking(about: url)
+		addingMapFile = url
+		if OfflineMapImportValidator.format(for: url) != nil {
+			importOfflineMap(url: url)
+		} else {
+			importMapOverlay(url: url)
+		}
+	}
+
+	/// The user said no, so nothing is kept, not even the copy iOS made for the app.
+	func declineMapFile(_ url: URL) {
+		doneAsking(about: url)
+		Self.removeInboxCopy(of: url)
+		askAboutNextMapFile()
+	}
+
+	/// A file the user said yes to is in, or was turned away (its failure is set by now).
+	private func finishedAddingMapFile(_ url: URL) {
+		if addingMapFile == url {
+			addingMapFile = nil
+		}
+		askAboutNextMapFile()
+	}
+
+	private func importMapOverlay(url: URL) {
 		selectedTab = .map
 
 		Task {
+			// Copied in or turned away: either way the copy iOS made for the app goes.
+			defer {
+				Self.removeInboxCopy(of: url)
+				self.finishedAddingMapFile(url)
+			}
 			do {
 				let metadata = try await MapDataManager.shared.processUploadedFile(from: url)
 				Logger.services.info("🗺️ [App] Imported '\(metadata.originalName, privacy: .public)' (\(metadata.overlayCount, privacy: .public) overlays) via Open In.")
 			} catch {
 				Logger.services.error("🗺️ [App] Open In GeoJSON import failed: \(error.localizedDescription, privacy: .public)")
+				await showMapImportFailure(MapImportFailure(isOfflineMap: false, message: error.localizedDescription))
 			}
 		}
 	}
@@ -299,17 +389,83 @@ class Router: ObservableObject {
 		Task { @MainActor in
 			defer {
 				if hasAccess { url.stopAccessingSecurityScopedResource() }
+				Self.removeInboxCopy(of: url)
+				self.finishedAddingMapFile(url)
 			}
 			do {
 				let region = try await OfflineMapManager.shared.importOfflineMap(from: url)
 				Logger.services.info("🗺️ [Offline] Imported '\(region.name, privacy: .private)' via Open In.")
 			} catch {
 				Logger.services.error("🗺️ [Offline] Map archive import failed: \(error.localizedDescription, privacy: .private)")
+				await showMapImportFailure(MapImportFailure(isOfflineMap: true, message: error.localizedDescription))
 			}
 		}
 	}
 
-	private func routeSettings(_ components: URLComponents) {
+	/// The "Add" alert may still be closing, and SwiftUI won't show another until it has.
+	private func showMapImportFailure(_ failure: MapImportFailure) async {
+		try? await Task.sleep(for: .milliseconds(700))
+		mapImportFailure = failure
+	}
+
+	/// Whether a file is the copy iOS put in Documents/Inbox when it was AirDropped or shared to
+	/// the app. A file opened in place from Files is the user's own and never counts.
+	static func isInboxCopy(_ url: URL, documents: URL? = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first) -> Bool {
+		guard url.isFileURL, let documents else { return false }
+		let inbox = documents.appendingPathComponent("Inbox", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path
+		return url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(inbox + "/")
+	}
+
+	static func removeInboxCopy(of url: URL, documents: URL? = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first) {
+		guard isInboxCopy(url, documents: documents) else { return }
+		do {
+			try FileManager.default.removeItem(at: url)
+		} catch {
+			Logger.services.error("🗺️ [App] Couldn't remove a map file's inbox copy: \(error.localizedDescription, privacy: .public)")
+		}
+	}
+
+	/// At launch: map files still waiting on the user when Pangea or its window closed. They were
+	/// never agreed to, so their inbox copies go. Only ones put in the inbox before `cutoff`: a file
+	/// Pangea is opened with is put there before the launch and only reaches a window after it.
+	/// A file whose date added can't be read is left.
+	static func removeUnansweredInboxCopies(
+		documents: URL? = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+		addedBefore cutoff: Date = Date().addingTimeInterval(-10 * 60)
+	) {
+		guard let documents else { return }
+		let inbox = documents.appendingPathComponent("Inbox", isDirectory: true)
+		guard let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.addedToDirectoryDateKey]) else { return }
+		for file in files {
+			guard let added = (try? file.resourceValues(forKeys: [.addedToDirectoryDateKey]))?.addedToDirectoryDate, added < cutoff else { continue }
+			removeInboxCopy(of: file, documents: documents)
+		}
+	}
+
+	/// The settings screens standard mode lists, the only ones a link opens there. Every other
+	/// one, any added later included, is Expert Mode's: a web page, a QR code or another app
+	/// can't drop someone into the radio, security or MQTT settings standard mode keeps from them.
+	static let standardModeLinkDestinations: Set<SettingsNavigationState> = [
+		.about, .appSettings, .routes, .routeRecorder, .firmwareUpdates
+	]
+
+	/// The Developers section's screens (file deleter, data browser, device links, tools).
+	/// Settings lists them only in Expert Mode on debug and TestFlight builds. Backup Management
+	/// isn't one: it's in Backup & Restore, in Expert Mode on every build.
+	static let developerLinkDestinations: Set<SettingsNavigationState> = [
+		.coreDataBrowser, .deviceLinks, .appFiles, .tools
+	]
+
+	/// Whether a link may open `destination`. One that may not lands on the Settings list; so
+	/// do the app's own notification links to Logs and Security in standard mode.
+	static func linkOpens(_ destination: SettingsNavigationState, expertMode: Bool, developerBuild: Bool) -> Bool {
+		if developerLinkDestinations.contains(destination) {
+			return expertMode && developerBuild
+		}
+		return expertMode || standardModeLinkDestinations.contains(destination)
+	}
+
+	private func routeSettings(_ components: URLComponents, expertMode: Bool, developerBuild: Bool) {
 		let segments = components.path
 			.split(separator: "/")
 			.dropFirst()
@@ -317,6 +473,7 @@ class Router: ObservableObject {
 
 		let settingFromPath = segments.first
 			.flatMap(SettingsNavigationState.init(rawValue:))
+			.flatMap { Self.linkOpens($0, expertMode: expertMode, developerBuild: developerBuild) ? $0 : nil }
 
 		selectedTab = .settings
 		if let settingFromPath {

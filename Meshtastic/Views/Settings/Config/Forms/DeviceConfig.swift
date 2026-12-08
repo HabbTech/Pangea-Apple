@@ -203,6 +203,9 @@ private struct DeviceResetSection: View {
 				try await Task.sleep(for: .milliseconds(500))
 				await MeshPackets.shared.flushDebouncedSaves()
 				await MeshPackets.shared.clearDatabase(includeRoutes: false, preserveFavorites: preserveFavorites)
+				// The radio's backup holds what the store no longer does: nothing taken from the
+				// store from here on may take that backup's place.
+				NodeBackupManager.shared.liveStoreWasEmptied()
 				await AccessoryManager.shared.resetDatabaseAfterClear()
 				clearNotifications()
 			} catch {
@@ -228,6 +231,7 @@ private struct DeviceResetSection: View {
 				try await Task.sleep(for: .milliseconds(500))
 				await MeshPackets.shared.flushDebouncedSaves()
 				await MeshPackets.shared.clearDatabase(includeRoutes: false)
+				NodeBackupManager.shared.liveStoreWasEmptied()
 				await AccessoryManager.shared.resetDatabaseAfterClear()
 				clearNotifications()
 			} catch {

@@ -221,30 +221,21 @@ enum SettingsSearchCatalogue {
 			listSection: .general,
 			label: String(localized: "Reset App Settings", comment: "Settings control"),
 			requiresConnection: false),
-		.init(
-			destination: .appSettings,
-			screenTitle: String(localized: "App Settings", comment: "Settings screen"),
-			sectionTitle: String(localized: "Documentation Translations", comment: "Settings section"),
-			listSection: .general,
-			label: String(localized: "Participate in Distributed Translations", comment: "Settings control"),
-			requiresConnection: false),
 
 		// MARK: Backup Management
 		.init(
 			destination: .backupManagement,
 			screenTitle: String(localized: "Backup Management", comment: "Settings screen"),
-			listSection: .developers,
+			listSection: .backupRestore,
 			label: String(localized: "Backup Management", comment: "Settings control"),
-			requiresConnection: false,
-			requiresDeveloperBuild: true),
+			requiresConnection: false),
 		.init(
 			destination: .backupManagement,
 			screenTitle: String(localized: "Backup Management", comment: "Settings screen"),
 			sectionTitle: String(localized: "Node Backups", comment: "Settings section"),
-			listSection: .developers,
+			listSection: .backupRestore,
 			label: String(localized: "Backup Now", comment: "Settings control"),
-			requiresConnection: false,
-			requiresDeveloperBuild: true),
+			requiresConnection: false),
 
 		// MARK: Channels
 		.init(

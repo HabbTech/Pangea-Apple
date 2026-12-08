@@ -175,6 +175,13 @@ struct SaveChannelQRCode: View {
 					Text(duplicate ? "Already on this radio" : encryptionDescription(channel))
 						.font(.caption)
 						.foregroundStyle(duplicate ? .orange : .secondary)
+					if !duplicate {
+						ForEach(Self.channelWarnings(channel), id: \.self) { warning in
+							Label(warning, systemImage: "exclamationmark.triangle")
+								.font(.caption)
+								.foregroundStyle(.orange)
+						}
+					}
 				}
 			}
 			.disabled(duplicate)
@@ -300,11 +307,24 @@ struct SaveChannelQRCode: View {
 			}
 			let channels = node.myInfo?.channels ?? []
 			let names = Set(channels.compactMap { $0.name?.isEmpty == false ? $0.name : nil })
-			return (names, validUniqueChannelIndexes(from: channels).count, node.loRaConfig?.toProto())
+			return (names, validUniqueChannelIndexes(from: channels).count, node.loRaConfig.map(Self.radioLoRaConfig))
 		} catch {
 			Logger.data.error("Failed to fetch current channel state: \(error.localizedDescription, privacy: .public)")
 			return ([], 0, nil)
 		}
+	}
+
+	/// The radio's LoRa settings as `loraWarnings` compares them, from what the app has stored.
+	static func radioLoRaConfig(_ entity: LoRaConfigEntity) -> Config.LoRaConfig {
+		var config = entity.toProto()
+		// Not part of toProto, but compared so a change to them is shown.
+		config.overrideDutyCycle = entity.overrideDutyCycle
+		config.frequencyOffset = entity.frequencyOffset
+		config.paFanDisabled = entity.paFanDisabled
+		// The radio's FEM LNA mode and serial HAL setting aren't stored. Serial-only mode is
+		// flagged whenever a link turns it on. A link doesn't change the amplifier mode: Replace
+		// keeps the radio's own (`RadioAmplifierModes`).
+		return config
 	}
 
 	private func loraConfigChanges(current: Config.LoRaConfig?, incoming: ChannelSet) -> [String] {
@@ -313,8 +333,9 @@ struct SaveChannelQRCode: View {
 		}
 
 		let newLoRaConfig = incoming.loraConfig
-		let currentConfig = current ?? getDefaultLoRaConfig()
-		var changes: [String] = []
+		let currentConfig = current ?? Self.defaultLoRaConfig()
+		// The ones that can quietly cut the radio off go first.
+		var changes = Self.loraWarnings(current: currentConfig, incoming: newLoRaConfig)
 
 		if currentConfig.hopLimit != newLoRaConfig.hopLimit {
 			changes.append("Hop Limit: \(currentConfig.hopLimit) -> \(newLoRaConfig.hopLimit)")
@@ -357,7 +378,60 @@ struct SaveChannelQRCode: View {
 		return changes
 	}
 
-	private func getDefaultLoRaConfig() -> Config.LoRaConfig {
+	/// What a channel link would turn on for this channel that the row doesn't otherwise show.
+	/// Save writes these as they are, so the user sees them first.
+	static func channelWarnings(_ channel: ChannelSettings) -> [String] {
+		var warnings: [String] = []
+		if channel.uplinkEnabled {
+			warnings.append(String(localized: "If MQTT is on, shares messages to the internet (MQTT uplink)"))
+		}
+		if channel.downlinkEnabled {
+			warnings.append(String(localized: "If MQTT is on, receives messages from the internet (MQTT downlink)"))
+		}
+		// Without module settings the radio is told not to share location at all. Within about
+		// 10 m or closer is as good as exact for finding someone.
+		if channel.hasModuleSettings, channel.moduleSettings.positionPrecision >= 21 {
+			warnings.append(String(localized: "Sets location shared on this channel to exact"))
+		}
+		return warnings
+	}
+
+	/// LoRa settings a Replace also writes that can stop the radio sending or hearing others,
+	/// or break local rules. Only listed when they differ from what the radio has now, as far
+	/// as the app knows it.
+	static func loraWarnings(current: Config.LoRaConfig, incoming: Config.LoRaConfig) -> [String] {
+		var warnings: [String] = []
+		if current.txEnabled && !incoming.txEnabled {
+			warnings.append(String(localized: "Transmit turned off: your radio will stop sending anything."))
+		}
+		if !current.overrideDutyCycle && incoming.overrideDutyCycle {
+			warnings.append(String(localized: "Duty-cycle limit overridden: your radio may transmit more than local rules allow."))
+		}
+		if !incoming.ignoreIncoming.isEmpty && incoming.ignoreIncoming != current.ignoreIncoming {
+			let count = incoming.ignoreIncoming.count
+			warnings.append(count == 1
+				? String(localized: "Ignores 1 node: your radio will drop everything it sends.")
+				: String(localized: "Ignores \(count) nodes: your radio will drop everything they send."))
+		}
+		if current.frequencyOffset != incoming.frequencyOffset {
+			let from = String(format: "%g", current.frequencyOffset)
+			let to = String(format: "%g", incoming.frequencyOffset)
+			warnings.append(String(localized: "Frequency offset: \(from) -> \(to). A wrong value can cut your radio off from others."))
+		}
+		if !current.serialHalOnly && incoming.serialHalOnly {
+			warnings.append(String(localized: "Serial-only mode turned on: your radio will stop sending and receiving over the air."))
+		}
+		if !current.paFanDisabled && incoming.paFanDisabled {
+			warnings.append(String(localized: "Amplifier fan turned off: a radio that has one may overheat when sending."))
+		}
+		// Nothing about the receive amplifier: Replace keeps the radio's own mode when it's known
+		// (`RadioAmplifierModes`), so the link's never changes it, and an unknown mode has nothing
+		// to compare with.
+		return warnings
+	}
+
+	/// What `loraConfigChanges` compares with when the radio's settings aren't known.
+	static func defaultLoRaConfig() -> Config.LoRaConfig {
 		var config = Config.LoRaConfig()
 		config.hopLimit = 3
 		config.region = .unset

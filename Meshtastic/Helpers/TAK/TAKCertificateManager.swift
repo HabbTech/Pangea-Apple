@@ -5,747 +5,887 @@
 //  Created by niccellular 12/26/25
 //
 
+import CryptoKit
 import Foundation
-import Security
 import OSLog
+import Security
 
-/// Manages TLS certificates for the TAK server
-/// Handles server identity (PKCS#12) and client CA certificates (PEM)
-final class TAKCertificateManager {
+/// Keeps the local TAK server's certificates in the Keychain.
+///
+/// Pangea makes this install's own CA, server and client certificates on the device the first
+/// time TAK is used (`TAKCertificateFactory`). Earlier versions shipped one CA, server and client
+/// in the app, the same for every install with the password "meshtastic", so any app on the
+/// device could connect; those are taken out of the Keychain when this loads.
+///
+/// People with their own TAK CA can still import a server identity (.p12), CA certificates
+/// (.pem) and a client identity (.p12) for the data package. Once a CA is imported, only clients
+/// from the imported CAs are accepted, so the generated client stops working.
+final class TAKCertificateManager: @unchecked Sendable {
 
 	static let shared = TAKCertificateManager()
 
-	// Keychain tags for certificate storage
-	private let serverIdentityTag = "com.meshtastic.tak.server.identity"
-	private let serverIdentityCustomTag = "com.meshtastic.tak.server.identity.custom"
-	private let clientCATag = "com.meshtastic.tak.client.ca"
+	/// Prefix of every Keychain name used here, so tests can keep to their own.
+	private let namespace: String
+	/// One generation at a time: the server start and a data package can ask at once.
+	private let generationLock = NSLock()
+	/// Held while a new set is stored and while `eraseAll` runs, never while keys are being made:
+	/// Clear App Data doesn't wait on a generation, and a generation can't store a set after it.
+	private let storeLock = NSLock()
+	/// How many times `eraseAll` has run (under `storeLock`).
+	private var erasures = 0
+	/// Adds a Keychain item (`SecItemAdd`); replaced only by tests, to make a store fail.
+	private let keychainAdd: @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus
 
-	// Bundled certificate password
-	private let bundledPassword = "meshtastic"
+	/// Readable after the first unlock, so the server can start while the phone is locked (a
+	/// launch in the background); this device only, so the keys never move to another device,
+	/// not even through a backup.
+	private let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
-	// Storage keys for custom P12 data (for data package generation)
-	private let customServerP12DataKey = "tak.custom.server.p12.data"
-	private let customServerP12PasswordKey = "tak.custom.server.p12.password"
-	private let customClientP12DataKey = "tak.custom.client.p12.data"
-	private let customClientP12PasswordKey = "tak.custom.client.p12.password"
+	/// Made again this long before they expire, rather than handing out a nearly expired set, and
+	/// early enough that someone who opens the app now and then gets the new data package to
+	/// their TAK app before the old one stops working.
+	static let renewalMargin: TimeInterval = 30 * 24 * 3600
 
-	private init() {
-		// Load bundled defaults on first launch if no custom cert exists
-		loadBundledDefaultsIfNeeded()
+	/// SHA-256 of the CA certificate earlier versions shipped in the app (CN=Meshtastic TAK CA).
+	/// Its client certificate and key were public, so it must never be trusted again.
+	static let retiredBundledCAFingerprints: Set<String> = [
+		"16a6ee5147270bc5785ee7aab902a90ee56fb5213bd500a834f1fbceb73aa88c"
+	]
+
+	/// SHA-256 of the server and client certificates that CA signed, shipped with their keys and
+	/// the password "meshtastic". Upstream Meshtastic still has them, so they can't be imported.
+	static let retiredBundledLeafFingerprints: Set<String> = [
+		"6575f2a3dbc0d95375c51428260f64a7a271276e56a4284cdc3e834106e130e4",
+		"c57325d9bb1c963d89c4116146e187d4c01930287910ff6f1ef5542ae46c3ddb"
+	]
+
+	init(
+		namespace: String = "com.meshtastic.tak",
+		keychainAdd: @escaping @Sendable (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = { SecItemAdd($0, $1) }
+	) {
+		self.namespace = namespace
+		self.keychainAdd = keychainAdd
+		removeRetiredBundledCertificates()
+		keepEarlierImportsOnThisDevice()
 	}
 
-	/// Force reload all bundled certificates (useful after app update with new certs)
-	func reloadBundledCertificates() {
-		Logger.tak.info("Reloading bundled certificates...")
+	// MARK: - Keychain names
 
-		// Clear custom certificate data
-		clearCustomCertificateData()
+	// The names for imported items are the ones earlier versions used, so imports carry over.
+	private var service: String { namespace }
+	private var customServerIdentityLabel: String { "\(namespace).server.identity.custom" }
+	private var clientCALabel: String { "\(namespace).client.ca" }
+	/// Where earlier versions kept the server identity loaded from the app bundle.
+	private var retiredServerIdentityLabel: String { "\(namespace).server.identity" }
+	private var generatedServerLabel: String { "\(namespace).generated.server" }
 
-		// Delete existing certificates
-		deleteServerIdentity()
-		deleteClientCACertificates()
+	private let generatedAccount = "tak.generated.certificates"
+	private let customTruststoreAccount = "tak.custom.server.truststore"
+	private let customClientP12Account = "tak.custom.client.p12.data"
+	private let customClientPasswordAccount = "tak.custom.client.p12.password"
+	/// Earlier versions kept the imported server .p12 itself, key and all, to put in data packages.
+	private let retiredCustomServerP12Account = "tak.custom.server.p12.data"
+	private let retiredCustomServerPasswordAccount = "tak.custom.server.p12.password"
 
-		// Reload bundled defaults
-		loadBundledServerIdentity()
-		loadBundledClientCA()
-
-		Logger.tak.info("Bundled certificates reloaded")
+	/// The generated set, less the server's key and certificate (kept as Keychain key and
+	/// certificate items so they come back as a SecIdentity).
+	private struct GeneratedRecord: Codable {
+		var caCertificate: Data
+		var serverCertificate: Data
+		var clientPKCS12: Data
+		var clientPassword: String
+		var truststorePKCS12: Data
+		var truststorePassword: String
+		var createdAt: Date
+		var expiresAt: Date
 	}
 
-	// MARK: - Bundled Default Certificates
+	private struct TruststoreRecord: Codable {
+		var pkcs12: Data
+		var password: String
+	}
 
-	/// Load bundled default certificates if no custom certificates are configured
-	private func loadBundledDefaultsIfNeeded() {
-		// Only load if no custom server identity exists
-		if !hasCustomServerCertificate() && getServerIdentity() == nil {
-			loadBundledServerIdentity()
+	// MARK: - Generated certificates
+
+	/// Makes this install's certificates when there are none yet, or when they're due for renewal
+	/// (`generatedCertificatesNeedRenewal`). Takes a second or two when it makes them: call it off
+	/// the main thread. The set in use is replaced only once the new one is stored.
+	/// - Parameter eraseCount: `eraseCount` as read before the work started; if Clear App Data ran
+	///   since, the new set is thrown away (`TAKCertificateError.erased`) instead of stored.
+	/// - Returns: true when a new set was made, so data packages shared before stop working.
+	@discardableResult
+	func ensureGeneratedCertificates(now: Date = Date(), eraseCount: Int? = nil) throws -> Bool {
+		generationLock.lock()
+		defer { generationLock.unlock() }
+		if let record = loadGeneratedRecord(),
+		   !Self.needsRenewal(record, now: now),
+		   identity(label: generatedServerLabel) != nil {
+			return false
 		}
+		let generated = try TAKCertificateFactory.make(now: now)
+		try storeLock.withLock {
+			try checkNotErased(since: eraseCount)
+			try storeGenerated(generated)
+		}
+		return true
+	}
 
-		// Only load if no client CA exists
-		if !hasClientCACertificate() {
-			loadBundledClientCA()
+	/// Reset TAK Certificates: removes every TAK certificate, imported ones too, and makes a new
+	/// set. TAK apps set up with an earlier data package can't connect until they get the new one.
+	func resetCertificates(now: Date = Date(), eraseCount: Int? = nil) throws {
+		generationLock.lock()
+		defer { generationLock.unlock() }
+		let generated = try TAKCertificateFactory.make(now: now)
+		try storeLock.withLock {
+			try checkNotErased(since: eraseCount)
+			removeEverything()
+			try storeGenerated(generated)
+		}
+		Logger.tak.info("TAK certificates reset")
+	}
+
+	/// Clear App Data: every TAK certificate, key and password Pangea kept, made or imported.
+	/// Doesn't wait for a set still being made; that set is then thrown away, not stored.
+	func eraseAll() {
+		storeLock.withLock {
+			erasures += 1
+			removeEverything()
+		}
+		Logger.tak.info("TAK certificates erased")
+	}
+
+	/// How many times `eraseAll` has run. Read it before starting work that ends in a new set and
+	/// pass it in, so a Clear App Data in the meantime isn't undone.
+	var eraseCount: Int {
+		storeLock.withLock { erasures }
+	}
+
+	private func checkNotErased(since eraseCount: Int?) throws {
+		if let eraseCount, eraseCount != erasures {
+			Logger.tak.info("TAK certificates were erased while new ones were made; not keeping them")
+			throw TAKCertificateError.erased
 		}
 	}
 
-	/// Load the bundled server identity (p12)
-	private func loadBundledServerIdentity() {
-		// Try subdirectory first, then root level (Xcode may flatten folder structure)
-		let p12URL = Bundle.main.url(forResource: "server", withExtension: "p12", subdirectory: "Certificates")
-			?? Bundle.main.url(forResource: "server", withExtension: "p12")
-
-		guard let url = p12URL, let p12Data = try? Data(contentsOf: url) else {
-			Logger.tak.warning("Bundled server.p12 not found in app bundle")
-			return
-		}
-
-		do {
-			_ = try importServerIdentity(from: p12Data, password: bundledPassword, isCustom: false)
-			Logger.tak.info("Loaded bundled default server certificate")
-		} catch {
-			Logger.tak.error("Failed to load bundled server certificate: \(error.localizedDescription)")
-		}
+	var hasGeneratedCertificates: Bool {
+		loadGeneratedRecord() != nil && identity(label: generatedServerLabel) != nil
 	}
 
-	/// Load the bundled client CA certificate (pem)
-	private func loadBundledClientCA() {
-		// Try subdirectory first, then root level (Xcode may flatten folder structure)
-		let pemURL = Bundle.main.url(forResource: "ca", withExtension: "pem", subdirectory: "Certificates")
-			?? Bundle.main.url(forResource: "ca", withExtension: "pem")
-
-		guard let url = pemURL, let pemData = try? Data(contentsOf: url) else {
-			Logger.tak.warning("Bundled ca.pem not found in app bundle")
-			return
-		}
-
-		do {
-			_ = try importClientCACertificate(from: pemData)
-			Logger.tak.info("Loaded bundled default CA certificate")
-		} catch {
-			Logger.tak.error("Failed to load bundled CA certificate: \(error.localizedDescription)")
-		}
+	/// When this install's certificates expire; nil before they're made.
+	var generatedCertificatesExpireAt: Date? {
+		loadGeneratedRecord()?.expiresAt
 	}
 
-	/// Check if using custom (user-imported) server certificate
+	/// Whether this install's set should be made again at `now`: it expires within `renewalMargin`,
+	/// or it isn't valid yet because it was made while the clock was ahead. False before it's made.
+	func generatedCertificatesNeedRenewal(now: Date = Date()) -> Bool {
+		loadGeneratedRecord().map { Self.needsRenewal($0, now: now) } ?? false
+	}
+
+	/// Whether this install's set is there and valid at `now`, so a server can run on it.
+	func hasUsableGeneratedCertificates(now: Date = Date()) -> Bool {
+		guard let record = loadGeneratedRecord(), identity(label: generatedServerLabel) != nil else { return false }
+		return Self.validFrom(record) <= now && now < record.expiresAt
+	}
+
+	private static func needsRenewal(_ record: GeneratedRecord, now: Date) -> Bool {
+		record.expiresAt <= now.addingTimeInterval(renewalMargin) || validFrom(record) > now
+	}
+
+	/// The certificates' notBefore: they're made valid from an hour before they were made.
+	private static func validFrom(_ record: GeneratedRecord) -> Date {
+		record.createdAt.addingTimeInterval(-TAKCertificateFactory.backdate)
+	}
+
+	private func storeGenerated(_ generated: TAKGeneratedCertificates) throws {
+		guard let serverCertificate = SecCertificateCreateWithData(nil, generated.serverCertificate as CFData) else {
+			throw TAKCertificateError.invalidCertificate
+		}
+		// Stored beside the set in use, which goes only once this one is in place: a Keychain error
+		// part way leaves the old set, still valid, rather than none.
+		try replaceIdentity(labelled: generatedServerLabel, certificate: generated.serverCertificate, store: {
+			// The key and certificate share a label; the Keychain pairs them into the server identity.
+			try add([
+				kSecClass as String: kSecClassKey,
+				kSecValueRef as String: generated.serverPrivateKey,
+				kSecAttrLabel as String: generatedServerLabel,
+				kSecAttrApplicationTag as String: Data(generatedServerLabel.utf8),
+				kSecAttrAccessible as String: accessibility
+			])
+			try add([
+				kSecClass as String: kSecClassCertificate,
+				kSecValueRef as String: serverCertificate,
+				kSecAttrLabel as String: generatedServerLabel,
+				kSecAttrAccessible as String: accessibility
+			])
+		}, then: {
+			try storeRecord(GeneratedRecord(
+				caCertificate: generated.caCertificate,
+				serverCertificate: generated.serverCertificate,
+				clientPKCS12: generated.clientPKCS12,
+				clientPassword: generated.clientPassword,
+				truststorePKCS12: generated.truststorePKCS12,
+				truststorePassword: generated.truststorePassword,
+				createdAt: generated.createdAt,
+				expiresAt: generated.expiresAt
+			), account: generatedAccount)
+		})
+		Logger.tak.info("Made new TAK certificates on this device")
+	}
+
+	private func deleteGenerated() {
+		deleteItems(labelled: generatedServerLabel)
+		deleteData(account: generatedAccount)
+	}
+
+	private func loadGeneratedRecord() -> GeneratedRecord? {
+		loadRecord(GeneratedRecord.self, account: generatedAccount)
+	}
+
+	// MARK: - What the server uses
+
+	/// The identity the server presents: an imported one if there is one, else this install's own.
+	func getServerIdentity() -> SecIdentity? {
+		identity(label: customServerIdentityLabel) ?? identity(label: generatedServerLabel)
+	}
+
+	func hasServerCertificate() -> Bool {
+		getServerIdentity() != nil
+	}
+
+	/// The CAs a TAK app's certificate must chain to: the imported ones when there are any, else
+	/// this install's own. Never both, so importing a CA retires the generated client. Throws when
+	/// the Keychain can't say which CAs were imported, rather than falling back to this install's.
+	func clientTrustAnchors() throws -> [SecCertificate] {
+		let imported = try importedClientCAs()
+		if !imported.isEmpty {
+			return imported
+		}
+		guard let record = loadGeneratedRecord(),
+			  let ca = SecCertificateCreateWithData(nil, record.caCertificate as CFData) else {
+			return []
+		}
+		return [ca]
+	}
+
+	// MARK: - What the data package carries
+
+	struct DataPackageCertificates {
+		/// The certificates a TAK app checks the server against (no key), and their password.
+		let truststore: Data
+		let truststorePassword: String
+		/// The identity a TAK app connects with, and its password.
+		let client: Data
+		let clientPassword: String
+	}
+
+	/// The truststore and client identity that match what the server presents and accepts.
+	func dataPackageCertificates() throws -> DataPackageCertificates {
+		let generated = loadGeneratedRecord()
+
+		let truststore: TruststoreRecord
+		if hasCustomServerCertificate() {
+			guard let custom = customServerTruststore() else { throw TAKCertificateError.customServerTruststoreMissing }
+			truststore = custom
+		} else if let generated {
+			truststore = TruststoreRecord(pkcs12: generated.truststorePKCS12, password: generated.truststorePassword)
+		} else {
+			throw TAKCertificateError.notGenerated
+		}
+
+		if try !importedClientCAs().isEmpty {
+			// The server only takes clients from the imported CAs now.
+			guard let client = loadData(account: customClientP12Account),
+				  let password = loadData(account: customClientPasswordAccount).flatMap({ String(data: $0, encoding: .utf8) }) else {
+				throw TAKCertificateError.customClientMissing
+			}
+			return DataPackageCertificates(truststore: truststore.pkcs12, truststorePassword: truststore.password, client: client, clientPassword: password)
+		}
+		guard let generated else { throw TAKCertificateError.notGenerated }
+		return DataPackageCertificates(
+			truststore: truststore.pkcs12, truststorePassword: truststore.password,
+			client: generated.clientPKCS12, clientPassword: generated.clientPassword
+		)
+	}
+
+	// MARK: - Status
+
+	struct Status {
+		/// When this install's certificates were made and when they expire; nil before the first use.
+		let generatedAt: Date?
+		let expiresAt: Date?
+		/// The imported server certificate's name, when one is in use.
+		let customServer: String?
+		/// The imported CAs' names; while there are any, only their clients are accepted.
+		let importedCAs: [String]
+		let hasCustomClient: Bool
+	}
+
+	func status() -> Status {
+		let record = loadGeneratedRecord()
+		var customServer: String?
+		if let identity = identity(label: customServerIdentityLabel) {
+			var certificate: SecCertificate?
+			SecIdentityCopyCertificate(identity, &certificate)
+			customServer = certificate.flatMap { SecCertificateCopySubjectSummary($0) as String? } ?? "Certificate loaded"
+		}
+		return Status(
+			generatedAt: record?.createdAt,
+			expiresAt: record?.expiresAt,
+			customServer: customServer,
+			importedCAs: getClientCACertificateInfo(),
+			hasCustomClient: hasCustomClientP12()
+		)
+	}
+
+	// MARK: - Imported server identity (PKCS#12)
+
 	func hasCustomServerCertificate() -> Bool {
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityCustomTag,
-			kSecReturnRef as String: true
-		]
-		var item: CFTypeRef?
-		return SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess
+		identity(label: customServerIdentityLabel) != nil
 	}
 
-	/// Get the bundled CA certificate data for sharing to TAK
-	func getBundledCACertificateData() -> Data? {
-		let pemURL = Bundle.main.url(forResource: "ca", withExtension: "pem", subdirectory: "Certificates")
-			?? Bundle.main.url(forResource: "ca", withExtension: "pem")
-
-		guard let url = pemURL, let pemData = try? Data(contentsOf: url) else {
-			return nil
-		}
-		return pemData
-	}
-
-	/// Get URL to bundled CA certificate for sharing
-	func getBundledCACertificateURL() -> URL? {
-		return Bundle.main.url(forResource: "ca", withExtension: "pem", subdirectory: "Certificates")
-			?? Bundle.main.url(forResource: "ca", withExtension: "pem")
-	}
-
-	/// Get the bundled server P12 data for sharing to TAK (used as truststore)
-	func getBundledServerP12Data() -> Data? {
-		let p12URL = Bundle.main.url(forResource: "server", withExtension: "p12", subdirectory: "Certificates")
-			?? Bundle.main.url(forResource: "server", withExtension: "p12")
-
-		guard let url = p12URL, let p12Data = try? Data(contentsOf: url) else {
-			return nil
-		}
-		return p12Data
-	}
-
-	/// Get the password for bundled certificates (for data package)
-	func getBundledCertificatePassword() -> String {
-		return bundledPassword
-	}
-
-	/// Get the bundled client P12 data for sharing to TAK (for mutual TLS)
-	func getBundledClientP12Data() -> Data? {
-		let p12URL = Bundle.main.url(forResource: "client", withExtension: "p12", subdirectory: "Certificates")
-			?? Bundle.main.url(forResource: "client", withExtension: "p12")
-
-		guard let url = p12URL, let p12Data = try? Data(contentsOf: url) else {
-			return nil
-		}
-		return p12Data
-	}
-
-	/// Check if a bundled client certificate exists
-	func hasBundledClientCertificate() -> Bool {
-		return getBundledClientP12Data() != nil
-	}
-
-	// MARK: - Active Certificate Data (for Data Package)
-
-	/// Get the active server P12 data (custom if available, otherwise bundled)
-	/// Used for generating data packages
-	func getActiveServerP12Data() -> Data? {
-		// Check for custom certificate first
-		if hasCustomServerCertificate(),
-		   let customData = getCustomServerP12DataFromKeychain() {
-			Logger.tak.debug("Using custom server P12 for data package")
-			return customData
-		}
-		// Fall back to bundled
-		Logger.tak.debug("Using bundled server P12 for data package")
-		return getBundledServerP12Data()
-	}
-
-	/// Get the active client P12 data (custom if available, otherwise bundled)
-	/// Used for generating data packages
-	func getActiveClientP12Data() -> Data? {
-		// Check for custom certificate first
-		if let customData = getCustomClientP12DataFromKeychain() {
-			Logger.tak.debug("Using custom client P12 for data package")
-			return customData
-		}
-		// Fall back to bundled
-		Logger.tak.debug("Using bundled client P12 for data package")
-		return getBundledClientP12Data()
-	}
-
-	/// Get the password for the active server certificate
-	func getActiveServerCertificatePassword() -> String {
-		if hasCustomServerCertificate(),
-		   let customPassword = getCustomServerP12PasswordFromKeychain() {
-			return customPassword
-		}
-		return bundledPassword
-	}
-
-	/// Get the password for the active client certificate
-	func getActiveClientCertificatePassword() -> String {
-		if let customPassword = getCustomClientP12PasswordFromKeychain() {
-			return customPassword
-		}
-		return bundledPassword
-	}
-
-	/// Import a custom client P12 certificate (for data package generation)
-	func importCustomClientP12(data: Data, password: String) {
-		storeCustomClientP12InKeychain(p12Data: data, password: password)
-		Logger.tak.info("Custom client P12 imported for data package")
-	}
-
-	/// Check if custom client P12 is available
-	func hasCustomClientP12() -> Bool {
-		return getCustomClientP12DataFromKeychain() != nil
-	}
-
-	/// Clear custom certificate data (called when resetting to defaults)
-	private func clearCustomCertificateData() {
-		// Clear server P12 from Keychain
-		deleteCustomServerP12FromKeychain()
-
-		// Clear client P12 from Keychain
-		deleteCustomClientP12FromKeychain()
-
-		Logger.tak.debug("Cleared custom certificate data")
-	}
-
-	// MARK: - Server Identity (PKCS#12)
-
-	/// Import server identity from PKCS#12 (.p12) file data
-	/// - Parameters:
-	///   - p12Data: The raw PKCS#12 file data
-	///   - password: Password to decrypt the PKCS#12 file
-	///   - isCustom: Whether this is a user-imported custom certificate (default: true)
-	/// - Returns: The imported SecIdentity
-	func importServerIdentity(from p12Data: Data, password: String, isCustom: Bool = true) throws -> SecIdentity {
-		let options: [String: Any] = [kSecImportExportPassphrase as String: password]
-		var items: CFArray?
-
-		let status = SecPKCS12Import(p12Data as CFData, options as CFDictionary, &items)
-
-		guard status == errSecSuccess else {
-			Logger.tak.error("Failed to import PKCS#12: \(status)")
-			throw TAKCertificateError.importFailed(status)
-		}
-
-		guard let itemArray = items as? [[String: Any]],
-			  let firstItem = itemArray.first,
-			  let identity = firstItem[kSecImportItemIdentity as String] as! SecIdentity? else { // swiftlint:disable:this force_cast
+	/// Uses a server identity from the user's own CA instead of this install's. The one in use
+	/// until now is removed only once this one is stored and found, so a failed import leaves it.
+	@discardableResult
+	func importServerIdentity(from p12Data: Data, password: String) throws -> SecIdentity {
+		let items = try importPKCS12(p12Data, password: password)
+		guard let value = items.first?[kSecImportItemIdentity as String],
+			  CFGetTypeID(value as CFTypeRef) == SecIdentityGetTypeID() else {
 			throw TAKCertificateError.noIdentityFound
 		}
-
-		// Store in Keychain for persistence
-		try storeServerIdentity(identity, isCustom: isCustom)
-
-		// Store the raw P12 data and password for data package generation (only for custom certs)
-		if isCustom {
-			storeCustomServerP12InKeychain(p12Data: p12Data, password: password)
-			Logger.tak.debug("Stored custom server P12 data for data package generation in Keychain")
+		let identity = value as! SecIdentity // swiftlint:disable:this force_cast
+		var key: SecKey?
+		guard let certificate = Self.certificate(of: identity),
+			  SecIdentityCopyPrivateKey(identity, &key) == errSecSuccess, let key else {
+			throw TAKCertificateError.noIdentityFound
+		}
+		// What TAK apps need to trust it, without its key: the certificates that came with it.
+		let chain = (items.first?[kSecImportItemCertChain as String] as? [SecCertificate]) ?? []
+		try Self.refuseRetiredBundledCertificates([certificate] + chain)
+		let truststore = try makeTruststore(from: chain)
+		// The Keychain keeps one copy of a certificate whatever its label, so an accepted CA can't
+		// also be the server's: it would stay a CA and the import would quietly do nothing.
+		if try keychainLabel(of: certificate) == clientCALabel {
+			throw TAKCertificateError.inUseAsAcceptedCA
 		}
 
-		Logger.tak.info("Server identity imported successfully (custom: \(isCustom))")
+		try replaceIdentity(labelled: customServerIdentityLabel, certificate: SecCertificateCopyData(certificate) as Data, store: {
+			// The key and certificate one at a time, as either may be there already: the same
+			// identity imported again, or a new certificate for the key in use.
+			for (itemClass, item) in [(kSecClassKey, key as AnyObject), (kSecClassCertificate, certificate as AnyObject)] {
+				let status = keychainAdd([
+					kSecClass as String: itemClass,
+					kSecValueRef as String: item,
+					kSecAttrLabel as String: customServerIdentityLabel,
+					kSecAttrAccessible as String: accessibility
+				] as CFDictionary, nil)
+				guard status == errSecSuccess || status == errSecDuplicateItem else {
+					Logger.tak.error("Failed to store a TAK server identity: \(status)")
+					throw TAKCertificateError.keychainError(status)
+				}
+			}
+		}, then: {
+			try storeRecord(truststore, account: customTruststoreAccount)
+		})
+		deleteData(account: retiredCustomServerP12Account)
+		deleteData(account: retiredCustomServerPasswordAccount)
+		Logger.tak.info("Imported a TAK server certificate")
 		return identity
 	}
 
-	/// Store custom server PKCS#12 data and its password in the Keychain
-	private func storeCustomServerP12InKeychain(p12Data: Data, password: String) {
-		let service = "com.meshtastic.tak"
+	/// Goes back to this install's own server certificate.
+	func removeCustomServerCertificate() {
+		deleteItems(labelled: customServerIdentityLabel)
+		deleteData(account: customTruststoreAccount)
+		deleteData(account: retiredCustomServerP12Account)
+		deleteData(account: retiredCustomServerPasswordAccount)
+	}
 
-		// Helper to upsert a generic password item
-		func upsertKeychainItem(account: String, value: Data) -> OSStatus {
-			let deleteQuery: [String: Any] = [
-				kSecClass as String: kSecClassGenericPassword,
-				kSecAttrService as String: service,
-				kSecAttrAccount as String: account
-			]
-			SecItemDelete(deleteQuery as CFDictionary)
-
-			let addQuery: [String: Any] = [
-				kSecClass as String: kSecClassGenericPassword,
-				kSecAttrService as String: service,
-				kSecAttrAccount as String: account,
-				kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-				kSecValueData as String: value
-			]
-
-			return SecItemAdd(addQuery as CFDictionary, nil)
+	/// The truststore for an imported server certificate. One imported before this version only
+	/// left the .p12 itself; make the truststore from it once and drop that copy of the key.
+	private func customServerTruststore() -> TruststoreRecord? {
+		if let record = loadRecord(TruststoreRecord.self, account: customTruststoreAccount) {
+			return record
 		}
-
-		let dataStatus = upsertKeychainItem(account: customServerP12DataKey, value: p12Data)
-		if dataStatus != errSecSuccess {
-			Logger.tak.error("Failed to store custom server P12 data in Keychain: \(dataStatus)")
+		guard let data = loadData(account: retiredCustomServerP12Account),
+			  let password = loadData(account: retiredCustomServerPasswordAccount).flatMap({ String(data: $0, encoding: .utf8) }),
+			  let items = try? importPKCS12(data, password: password),
+			  let chain = items.first?[kSecImportItemCertChain as String] as? [SecCertificate],
+			  let record = try? makeTruststore(from: chain) else {
+			return nil
 		}
+		try? storeRecord(record, account: customTruststoreAccount)
+		deleteData(account: retiredCustomServerP12Account)
+		deleteData(account: retiredCustomServerPasswordAccount)
+		return record
+	}
 
-		if let passwordData = password.data(using: .utf8) {
-			let passwordStatus = upsertKeychainItem(account: customServerP12PasswordKey, value: passwordData)
-			if passwordStatus != errSecSuccess {
-				Logger.tak.error("Failed to store custom server P12 password in Keychain: \(passwordStatus)")
+	private func makeTruststore(from chain: [SecCertificate]) throws -> TruststoreRecord {
+		guard !chain.isEmpty else { throw TAKCertificateError.invalidCertificate }
+		let password = try PKCS12Encoder.randomPassword()
+		let pkcs12 = try PKCS12Encoder.truststore(
+			certificates: chain.map { SecCertificateCopyData($0) as Data },
+			friendlyName: "TAK Server", password: password
+		)
+		return TruststoreRecord(pkcs12: pkcs12, password: password)
+	}
+
+	// MARK: - Imported client identity (PKCS#12)
+
+	/// A client identity from the user's own CA, to put in data packages while that CA is imported.
+	func importCustomClientP12(data: Data, password: String) throws {
+		let items = try importPKCS12(data, password: password)
+		guard let value = items.first?[kSecImportItemIdentity as String],
+			  CFGetTypeID(value as CFTypeRef) == SecIdentityGetTypeID() else {
+			throw TAKCertificateError.noIdentityFound
+		}
+		let identity = value as! SecIdentity // swiftlint:disable:this force_cast
+		let chain = (items.first?[kSecImportItemCertChain as String] as? [SecCertificate]) ?? []
+		try Self.refuseRetiredBundledCertificates(Self.certificate(of: identity).map { [$0] + chain } ?? chain)
+		try storeData(data, account: customClientP12Account)
+		try storeData(Data(password.utf8), account: customClientPasswordAccount)
+		Logger.tak.info("Imported a TAK client certificate for the data package")
+	}
+
+	func hasCustomClientP12() -> Bool {
+		loadData(account: customClientP12Account) != nil
+	}
+
+	func deleteCustomClientP12() {
+		deleteData(account: customClientP12Account)
+		deleteData(account: customClientPasswordAccount)
+	}
+
+	// MARK: - Imported client CAs (PEM)
+
+	/// Adds the CA certificates in a PEM file. From then on only clients they signed can connect.
+	/// The file goes in whole or not at all: every certificate is checked before any is stored,
+	/// and a store that fails part way takes back the ones this file added before it.
+	@discardableResult
+	func importClientCACertificate(from pemData: Data) throws -> [SecCertificate] {
+		let certificates = try Self.certificates(fromPEM: pemData)
+		try Self.refuseRetiredBundledCertificates(certificates)
+		let labels = try certificates.map { try keychainLabel(of: $0) }
+		if labels.contains(where: { $0 == customServerIdentityLabel || $0 == generatedServerLabel }) {
+			// One Keychain item can't be both; the server would lose its certificate.
+			throw TAKCertificateError.inUseAsServerCertificate
+		}
+		var stored: [(certificate: SecCertificate, earlierLabel: String?)] = []
+		do {
+			for (certificate, label) in zip(certificates, labels) where label != clientCALabel {
+				try storeClientCACertificate(certificate)
+				stored.append((certificate, label))
 			}
-		} else {
-			Logger.tak.error("Failed to encode custom server P12 password as UTF-8 data")
-		}
-	}
-
-	/// Retrieve custom server P12 data from Keychain
-	private func getCustomServerP12DataFromKeychain() -> Data? {
-		let service = "com.meshtastic.tak"
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customServerP12DataKey,
-			kSecReturnData as String: true
-		]
-
-		var item: CFTypeRef?
-		let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-		guard status == errSecSuccess, let data = item as? Data else {
-			return nil
-		}
-
-		return data
-	}
-
-	/// Retrieve custom server P12 password from Keychain
-	private func getCustomServerP12PasswordFromKeychain() -> String? {
-		let service = "com.meshtastic.tak"
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customServerP12PasswordKey,
-			kSecReturnData as String: true
-		]
-
-		var item: CFTypeRef?
-		let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-		guard status == errSecSuccess,
-			  let data = item as? Data,
-			  let password = String(data: data, encoding: .utf8) else {
-			return nil
-		}
-
-		return password
-	}
-
-	/// Delete custom server P12 data from Keychain
-	private func deleteCustomServerP12FromKeychain() {
-		let service = "com.meshtastic.tak"
-
-		let dataQuery: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customServerP12DataKey
-		]
-		SecItemDelete(dataQuery as CFDictionary)
-
-		let passwordQuery: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customServerP12PasswordKey
-		]
-		SecItemDelete(passwordQuery as CFDictionary)
-	}
-
-	/// Store custom client PKCS#12 data and its password in the Keychain
-	private func storeCustomClientP12InKeychain(p12Data: Data, password: String) {
-		let service = "com.meshtastic.tak"
-
-		// Helper to upsert a generic password item
-		func upsertKeychainItem(account: String, value: Data) -> OSStatus {
-			let deleteQuery: [String: Any] = [
-				kSecClass as String: kSecClassGenericPassword,
-				kSecAttrService as String: service,
-				kSecAttrAccount as String: account
-			]
-			SecItemDelete(deleteQuery as CFDictionary)
-
-			let addQuery: [String: Any] = [
-				kSecClass as String: kSecClassGenericPassword,
-				kSecAttrService as String: service,
-				kSecAttrAccount as String: account,
-				kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-				kSecValueData as String: value
-			]
-
-			return SecItemAdd(addQuery as CFDictionary, nil)
-		}
-
-		let dataStatus = upsertKeychainItem(account: customClientP12DataKey, value: p12Data)
-		if dataStatus != errSecSuccess {
-			Logger.tak.error("Failed to store custom client P12 data in Keychain: \(dataStatus)")
-		}
-
-		if let passwordData = password.data(using: .utf8) {
-			let passwordStatus = upsertKeychainItem(account: customClientP12PasswordKey, value: passwordData)
-			if passwordStatus != errSecSuccess {
-				Logger.tak.error("Failed to store custom client P12 password in Keychain: \(passwordStatus)")
+		} catch {
+			for (certificate, earlierLabel) in stored.reversed() {
+				let match = [kSecClass as String: kSecClassCertificate, kSecValueRef as String: certificate] as CFDictionary
+				if let earlierLabel {
+					SecItemUpdate(match, [kSecAttrLabel as String: earlierLabel] as CFDictionary)
+				} else {
+					SecItemDelete(match)
+				}
 			}
-		} else {
-			Logger.tak.error("Failed to encode custom client P12 password as UTF-8 data")
+			throw error
 		}
+		Logger.tak.info("Imported \(certificates.count) TAK client CA certificate(s)")
+		return certificates
 	}
 
-	/// Retrieve custom client P12 data from Keychain
-	private func getCustomClientP12DataFromKeychain() -> Data? {
-		let service = "com.meshtastic.tak"
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customClientP12DataKey,
-			kSecReturnData as String: true
-		]
-
-		var item: CFTypeRef?
-		let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-		guard status == errSecSuccess, let data = item as? Data else {
-			return nil
-		}
-
-		return data
-	}
-
-	/// Retrieve custom client P12 password from Keychain
-	private func getCustomClientP12PasswordFromKeychain() -> String? {
-		let service = "com.meshtastic.tak"
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customClientP12PasswordKey,
-			kSecReturnData as String: true
-		]
-
-		var item: CFTypeRef?
-		let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-		guard status == errSecSuccess,
-			  let data = item as? Data,
-			  let password = String(data: data, encoding: .utf8) else {
-			return nil
-		}
-
-		return password
-	}
-
-	/// Delete custom client P12 data from Keychain
-	private func deleteCustomClientP12FromKeychain() {
-		let service = "com.meshtastic.tak"
-
-		let dataQuery: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customClientP12DataKey
-		]
-		SecItemDelete(dataQuery as CFDictionary)
-
-		let passwordQuery: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: customClientP12PasswordKey
-		]
-		SecItemDelete(passwordQuery as CFDictionary)
-	}
-	/// Store server identity in Keychain
-	private func storeServerIdentity(_ identity: SecIdentity, isCustom: Bool = true) throws {
-		let tag = isCustom ? serverIdentityCustomTag : serverIdentityTag
-
-		// First delete any existing identity with this tag
-		let deleteQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: tag
-		]
-		SecItemDelete(deleteQuery as CFDictionary)
-
-		// If storing custom cert, also delete the bundled one (custom takes precedence)
-		if isCustom {
-			let deleteBundledQuery: [String: Any] = [
-				kSecClass as String: kSecClassIdentity,
-				kSecAttrLabel as String: serverIdentityTag
-			]
-			SecItemDelete(deleteBundledQuery as CFDictionary)
-		}
-
-		// Add new identity
-		let addQuery: [String: Any] = [
-			kSecValueRef as String: identity,
-			kSecAttrLabel as String: tag,
-			kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-		]
-
-		let status = SecItemAdd(addQuery as CFDictionary, nil)
-		guard status == errSecSuccess else {
-			Logger.tak.error("Failed to store server identity in Keychain: \(status)")
-			throw TAKCertificateError.keychainError(status)
-		}
-	}
-
-	/// Retrieve stored server identity from Keychain
-	/// Custom certificates take precedence over bundled ones
-	func getServerIdentity() -> SecIdentity? {
-		// First try custom certificate
-		let customQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityCustomTag,
-			kSecReturnRef as String: true
-		]
-
-		var item: CFTypeRef?
-		var status = SecItemCopyMatching(customQuery as CFDictionary, &item)
-
-		if status == errSecSuccess {
-			return (item as! SecIdentity) // swiftlint:disable:this force_cast
-		}
-
-		// Fall back to bundled certificate
-		let bundledQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityTag,
-			kSecReturnRef as String: true
-		]
-
-		status = SecItemCopyMatching(bundledQuery as CFDictionary, &item)
-
-		guard status == errSecSuccess else {
-			if status != errSecItemNotFound {
-				Logger.tak.warning("Failed to retrieve server identity: \(status)")
-			}
-			return nil
-		}
-
-		return (item as! SecIdentity) // swiftlint:disable:this force_cast
-	}
-
-	/// Check if server certificate is configured
-	func hasServerCertificate() -> Bool {
-		return getServerIdentity() != nil
-	}
-
-	/// Delete custom server identity and reload bundled default
-	func deleteServerIdentity() {
-		// Delete custom certificate
-		let customQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityCustomTag
-		]
-		let customStatus = SecItemDelete(customQuery as CFDictionary)
-
-		// Delete bundled certificate too
-		let bundledQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityTag
-		]
-		let bundledStatus = SecItemDelete(bundledQuery as CFDictionary)
-
-		if customStatus == errSecSuccess || bundledStatus == errSecSuccess {
-			Logger.tak.info("Server identity deleted")
-		}
-
-		// Reload bundled default
-		loadBundledServerIdentity()
-	}
-
-	/// Reset to bundled default certificate (deletes custom certificate)
-	func resetToDefaultServerCertificate() {
-		// Clear custom certificate data from Keychain
-		clearCustomCertificateData()
-
-		// Delete custom certificate
-		let customQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityCustomTag
-		]
-		SecItemDelete(customQuery as CFDictionary)
-
-		// Delete existing bundled and reload
-		let bundledQuery: [String: Any] = [
-			kSecClass as String: kSecClassIdentity,
-			kSecAttrLabel as String: serverIdentityTag
-		]
-		SecItemDelete(bundledQuery as CFDictionary)
-
-		loadBundledServerIdentity()
-		Logger.tak.info("Reset to bundled default server certificate")
-	}
-
-	/// Get certificate info for display purposes
-	func getServerCertificateInfo() -> String? {
-		guard let identity = getServerIdentity() else { return nil }
-
-		var certificate: SecCertificate?
-		let status = SecIdentityCopyCertificate(identity, &certificate)
-		guard status == errSecSuccess, let cert = certificate else { return nil }
-
-		let isCustom = hasCustomServerCertificate()
-		let prefix = isCustom ? "Custom: " : "Default: "
-
-		if let summary = SecCertificateCopySubjectSummary(cert) as String? {
-			return prefix + summary
-		}
-
-		return prefix + "Certificate loaded"
-	}
-
-	// MARK: - Client CA Certificates (PEM)
-
-	/// Import client CA certificate from PEM file data
-	/// - Parameter pemData: The raw PEM file data
-	/// - Returns: The imported SecCertificate
-	func importClientCACertificate(from pemData: Data) throws -> SecCertificate {
-		// Extract DER data from PEM format
-		let derData = try extractDERFromPEM(pemData)
-
-		guard let certificate = SecCertificateCreateWithData(nil, derData as CFData) else {
-			throw TAKCertificateError.invalidCertificate
-		}
-
-		// Store in Keychain
-		try storeClientCACertificate(certificate)
-
-		Logger.tak.info("Client CA certificate imported successfully")
-		return certificate
-	}
-
-	/// Extract DER-encoded certificate data from PEM format
-	private func extractDERFromPEM(_ pemData: Data) throws -> Data {
-		guard let pemString = String(data: pemData, encoding: .utf8) else {
+	/// Every certificate block in a PEM file.
+	static func certificates(fromPEM pemData: Data) throws -> [SecCertificate] {
+		guard let pem = String(data: pemData, encoding: .utf8) else {
 			throw TAKCertificateError.invalidPEM
 		}
-
-		// Remove PEM headers and whitespace
-		let base64 = pemString
-			.replacingOccurrences(of: "-----BEGIN CERTIFICATE-----", with: "")
-			.replacingOccurrences(of: "-----END CERTIFICATE-----", with: "")
-			.replacingOccurrences(of: "\n", with: "")
-			.replacingOccurrences(of: "\r", with: "")
-			.trimmingCharacters(in: .whitespaces)
-
-		guard let derData = Data(base64Encoded: base64) else {
-			throw TAKCertificateError.invalidPEM
+		let begin = "-----BEGIN CERTIFICATE-----"
+		let end = "-----END CERTIFICATE-----"
+		var certificates: [SecCertificate] = []
+		var remaining = pem[...]
+		while let start = remaining.range(of: begin), let stop = remaining.range(of: end, range: start.upperBound..<remaining.endIndex) {
+			let base64 = remaining[start.upperBound..<stop.lowerBound].filter { !$0.isWhitespace }
+			guard let der = Data(base64Encoded: String(base64)),
+				  let certificate = SecCertificateCreateWithData(nil, der as CFData) else {
+				throw TAKCertificateError.invalidPEM
+			}
+			certificates.append(certificate)
+			remaining = remaining[stop.upperBound...]
 		}
-
-		return derData
+		guard !certificates.isEmpty else { throw TAKCertificateError.invalidPEM }
+		return certificates
 	}
 
-	/// Store client CA certificate in Keychain
 	private func storeClientCACertificate(_ certificate: SecCertificate) throws {
-		let addQuery: [String: Any] = [
+		let status = keychainAdd([
 			kSecClass as String: kSecClassCertificate,
 			kSecValueRef as String: certificate,
-			kSecAttrLabel as String: clientCATag,
-			kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
-		]
-
-		let status = SecItemAdd(addQuery as CFDictionary, nil)
-
-		// Ignore duplicate item errors (certificate already imported)
-		guard status == errSecSuccess || status == errSecDuplicateItem else {
+			kSecAttrLabel as String: clientCALabel,
+			kSecAttrAccessible as String: accessibility
+		] as CFDictionary, nil)
+		switch status {
+		case errSecSuccess:
+			return
+		case errSecDuplicateItem:
+			// The Keychain keeps one copy of a certificate whatever its label, so the copy that's
+			// there has to become an accepted CA, or the import would quietly do nothing.
+			try labelExistingCertificateAsClientCA(certificate)
+		default:
 			Logger.tak.error("Failed to store client CA certificate: \(status)")
 			throw TAKCertificateError.keychainError(status)
 		}
 	}
 
-	/// Get all stored client CA certificates
-	func getClientCACertificates() -> [SecCertificate] {
-		let query: [String: Any] = [
+	private func labelExistingCertificateAsClientCA(_ certificate: SecCertificate) throws {
+		var result: CFTypeRef?
+		let status = SecItemCopyMatching([
 			kSecClass as String: kSecClassCertificate,
-			kSecAttrLabel as String: clientCATag,
+			kSecValueRef as String: certificate,
+			kSecReturnAttributes as String: true
+		] as CFDictionary, &result)
+		guard status == errSecSuccess, let attributes = result as? [String: Any] else {
+			Logger.tak.error("Failed to find a client CA certificate already in the Keychain: \(status)")
+			throw TAKCertificateError.keychainError(status)
+		}
+		switch attributes[kSecAttrLabel as String] as? String {
+		case clientCALabel:
+			return
+		case customServerIdentityLabel, generatedServerLabel:
+			// One Keychain item can't be both; the server would lose its certificate.
+			throw TAKCertificateError.inUseAsServerCertificate
+		default:
+			let update = SecItemUpdate([
+				kSecClass as String: kSecClassCertificate,
+				kSecValueRef as String: certificate
+			] as CFDictionary, [
+				kSecAttrLabel as String: clientCALabel,
+				kSecAttrAccessible as String: accessibility
+			] as CFDictionary)
+			guard update == errSecSuccess else {
+				Logger.tak.error("Failed to label a client CA certificate already in the Keychain: \(update)")
+				throw TAKCertificateError.keychainError(update)
+			}
+		}
+	}
+
+	/// The imported client CAs (not this install's own; see `clientTrustAnchors`). Throws when the
+	/// Keychain can't be read: that must never pass for "none imported".
+	func importedClientCAs() throws -> [SecCertificate] {
+		var items: CFTypeRef?
+		let status = SecItemCopyMatching([
+			kSecClass as String: kSecClassCertificate,
+			kSecAttrLabel as String: clientCALabel,
 			kSecReturnRef as String: true,
 			kSecMatchLimit as String: kSecMatchLimitAll
-		]
-
-		var items: CFTypeRef?
-		let status = SecItemCopyMatching(query as CFDictionary, &items)
-
-		guard status == errSecSuccess else {
-			if status != errSecItemNotFound {
-				Logger.tak.warning("Failed to retrieve client CA certificates: \(status)")
-			}
+		] as CFDictionary, &items)
+		if status == errSecItemNotFound {
 			return []
 		}
-
-		// Handle both single item and array returns
-		if let certificates = items as? [SecCertificate] {
-			return certificates
-		} else if let certificate = items as! SecCertificate? { // swiftlint:disable:this force_cast
-			return [certificate]
+		guard status == errSecSuccess else {
+			Logger.tak.error("Failed to retrieve client CA certificates: \(status)")
+			throw TAKCertificateError.keychainError(status)
 		}
-
-		return []
+		return (items as? [SecCertificate]) ?? []
 	}
 
-	/// Check if at least one client CA certificate is configured
+	/// The imported client CAs, for showing them; none when the Keychain can't be read.
+	func getClientCACertificates() -> [SecCertificate] {
+		(try? importedClientCAs()) ?? []
+	}
+
 	func hasClientCACertificate() -> Bool {
-		return !getClientCACertificates().isEmpty
+		!getClientCACertificates().isEmpty
 	}
 
-	/// Delete all client CA certificates from Keychain
 	func deleteClientCACertificates() {
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassCertificate,
-			kSecAttrLabel as String: clientCATag
-		]
-		let status = SecItemDelete(query as CFDictionary)
-		if status == errSecSuccess || status == errSecItemNotFound {
-			Logger.tak.info("Client CA certificates deleted")
-		}
+		SecItemDelete([kSecClass as String: kSecClassCertificate, kSecAttrLabel as String: clientCALabel] as CFDictionary)
 	}
 
-	/// Get info about stored client CA certificates for display
 	func getClientCACertificateInfo() -> [String] {
-		let certificates = getClientCACertificates()
-		return certificates.compactMap { cert in
-			SecCertificateCopySubjectSummary(cert) as String?
+		getClientCACertificates().compactMap { SecCertificateCopySubjectSummary($0) as String? }
+	}
+
+	// MARK: - Retired bundled certificates
+
+	static func isRetiredBundledCA(_ certificate: SecCertificate) -> Bool {
+		retiredBundledCAFingerprints.contains(fingerprint(of: certificate))
+	}
+
+	/// The CA, server or client certificate earlier versions shipped.
+	static func isRetiredBundledCertificate(_ certificate: SecCertificate) -> Bool {
+		let fingerprint = fingerprint(of: certificate)
+		return retiredBundledCAFingerprints.contains(fingerprint) || retiredBundledLeafFingerprints.contains(fingerprint)
+	}
+
+	/// Their keys are public, so none of them may be imported again, alone or with others.
+	static func refuseRetiredBundledCertificates(_ certificates: [SecCertificate]) throws {
+		guard !certificates.contains(where: isRetiredBundledCertificate) else {
+			Logger.tak.warning("Refused a TAK certificate earlier versions shipped in the app")
+			throw TAKCertificateError.retiredCertificate
 		}
 	}
 
-	// MARK: - Certificate Validation
+	private static func fingerprint(of certificate: SecCertificate) -> String {
+		SHA256.hash(data: SecCertificateCopyData(certificate) as Data).map { String(format: "%02x", $0) }.joined()
+	}
 
-	/// Validate a client certificate against the stored CA certificates
-	func validateClientCertificate(_ trust: SecTrust) -> Bool {
-		let caCertificates = getClientCACertificates()
+	private static func certificate(of identity: SecIdentity) -> SecCertificate? {
+		var certificate: SecCertificate?
+		SecIdentityCopyCertificate(identity, &certificate)
+		return certificate
+	}
 
-		guard !caCertificates.isEmpty else {
-			Logger.tak.warning("No client CA certificates configured for validation")
-			return false
+	/// Earlier versions loaded the shipped server identity and CA into the Keychain, the CA
+	/// under the same label as imported ones. Take both out, keeping any CA the user imported.
+	private func removeRetiredBundledCertificates() {
+		deleteItems(labelled: retiredServerIdentityLabel)
+		let cas = getClientCACertificates()
+		let kept = cas.filter { !Self.isRetiredBundledCA($0) }
+		guard kept.count != cas.count else { return }
+		deleteClientCACertificates()
+		for ca in kept {
+			try? storeClientCACertificate(ca)
 		}
+		Logger.tak.info("Removed the TAK certificate authority earlier versions shipped in the app")
+	}
 
-		// Set the anchor certificates (trusted CAs)
-		SecTrustSetAnchorCertificates(trust, caCertificates as CFArray)
-		SecTrustSetAnchorCertificatesOnly(trust, true)
-
-		var error: CFError?
-		let isValid = SecTrustEvaluateWithError(trust, &error)
-
-		if !isValid {
-			Logger.tak.warning("Client certificate validation failed: \(error?.localizedDescription ?? "unknown")")
+	/// Earlier versions stored imports readable after the first unlock but free to move to another
+	/// device through an encrypted backup. Keep them to this device, like everything stored now.
+	/// Runs at every launch until there's nothing left to change: before the first unlock after a
+	/// restart the Keychain can't be changed.
+	private func keepEarlierImportsOnThisDevice() {
+		// The .p12 kept for an imported server certificate holds its key: make the key-free
+		// truststore from it now, not at the next data package, and drop it.
+		if loadData(account: retiredCustomServerP12Account) != nil {
+			if hasCustomServerCertificate() {
+				_ = customServerTruststore()
+			}
+			deleteData(account: retiredCustomServerP12Account)
+			deleteData(account: retiredCustomServerPasswordAccount)
 		}
+		var queries: [[String: Any]] = [[
+			kSecClass as String: kSecClassGenericPassword,
+			kSecAttrService as String: service
+		]]
+		for label in [customServerIdentityLabel, clientCALabel] {
+			for itemClass in [kSecClassCertificate, kSecClassKey] {
+				queries.append([kSecClass as String: itemClass, kSecAttrLabel as String: label])
+			}
+		}
+		let thisDeviceOnly = [kSecAttrAccessible as String: accessibility] as CFDictionary
+		for query in queries {
+			// AfterFirstUnlock is what earlier versions asked for; WhenUnlocked is the default.
+			for earlier in [kSecAttrAccessibleAfterFirstUnlock, kSecAttrAccessibleWhenUnlocked] {
+				var match = query
+				match[kSecAttrAccessible as String] = earlier
+				let status = SecItemUpdate(match as CFDictionary, thisDeviceOnly)
+				if status != errSecSuccess && status != errSecItemNotFound {
+					Logger.tak.warning("Couldn't keep an earlier TAK Keychain item to this device: \(status)")
+				}
+			}
+		}
+	}
 
-		return isValid
+	private func removeEverything() {
+		deleteGenerated()
+		removeCustomServerCertificate()
+		deleteClientCACertificates()
+		deleteCustomClientP12()
+		deleteItems(labelled: retiredServerIdentityLabel)
+	}
+
+	// MARK: - Keychain
+
+	private func importPKCS12(_ data: Data, password: String) throws -> [[String: Any]] {
+		var options: [String: Any] = [kSecImportExportPassphrase as String: password]
+		// On a Mac this would otherwise copy the key into the user's login keychain.
+		if #available(iOS 18.0, macCatalyst 18.0, *) {
+			options[kSecImportToMemoryOnly as String] = true
+		}
+		var items: CFArray?
+		let status = SecPKCS12Import(data as CFData, options as CFDictionary, &items)
+		guard status == errSecSuccess else {
+			Logger.tak.error("Failed to import PKCS#12: \(status)")
+			throw TAKCertificateError.importFailed(status)
+		}
+		return (items as? [[String: Any]]) ?? []
+	}
+
+	private func identity(label: String) -> SecIdentity? {
+		var item: CFTypeRef?
+		let status = SecItemCopyMatching([
+			kSecClass as String: kSecClassIdentity,
+			kSecAttrLabel as String: label,
+			kSecReturnRef as String: true
+		] as CFDictionary, &item)
+		guard status == errSecSuccess, let item, CFGetTypeID(item) == SecIdentityGetTypeID() else {
+			if status != errSecSuccess && status != errSecItemNotFound {
+				Logger.tak.warning("Failed to retrieve TAK identity: \(status)")
+			}
+			return nil
+		}
+		return (item as! SecIdentity) // swiftlint:disable:this force_cast
+	}
+
+	private func add(_ attributes: [String: Any]) throws {
+		let status = keychainAdd(attributes as CFDictionary, nil)
+		guard status == errSecSuccess else {
+			Logger.tak.error("Failed to store a TAK Keychain item: \(status)")
+			throw TAKCertificateError.keychainError(status)
+		}
+	}
+
+	/// Puts a new identity under `label` in place of the one there, with no moment where neither
+	/// works: `store` adds the new key and certificate beside the old ones, the identity for
+	/// `certificate` must then be found under the label, `then` stores what goes with it, and only
+	/// after all that are the old key and certificate removed. If any step fails, what `store`
+	/// added is removed again and the old identity stays as it was.
+	private func replaceIdentity(labelled label: String, certificate: Data, store: () throws -> Void, then: () throws -> Void) throws {
+		let earlier = itemReferences(labelled: label)
+		do {
+			try store()
+			guard let identity = identities(label: label).first(where: { Self.certificate(of: $0).map { SecCertificateCopyData($0) as Data } == certificate }) else {
+				Logger.tak.error("A stored TAK identity wasn't found under its label")
+				throw TAKCertificateError.noIdentityFound
+			}
+			try then()
+			let kept = itemReferences(of: identity).map(\.reference)
+			deleteItems(earlier.filter { !kept.contains($0.reference) })
+		} catch {
+			let unchanged = earlier.map(\.reference)
+			deleteItems(itemReferences(labelled: label).filter { !unchanged.contains($0.reference) })
+			throw error
+		}
+	}
+
+	/// Every identity whose certificate has `label`.
+	private func identities(label: String) -> [SecIdentity] {
+		var items: CFTypeRef?
+		let status = SecItemCopyMatching([
+			kSecClass as String: kSecClassIdentity,
+			kSecAttrLabel as String: label,
+			kSecReturnRef as String: true,
+			kSecMatchLimit as String: kSecMatchLimitAll
+		] as CFDictionary, &items)
+		guard status == errSecSuccess else { return [] }
+		return (items as? [SecIdentity]) ?? []
+	}
+
+	/// A certificate or key item, by persistent reference.
+	private struct ItemReference {
+		let itemClass: CFString
+		let reference: Data
+	}
+
+	/// The certificates and keys under `label`.
+	private func itemReferences(labelled label: String) -> [ItemReference] {
+		[kSecClassCertificate, kSecClassKey].flatMap { itemClass in
+			itemReferences([kSecClass as String: itemClass, kSecAttrLabel as String: label], itemClass: itemClass)
+		}
+	}
+
+	/// The certificate and key of an identity in the Keychain.
+	private func itemReferences(of identity: SecIdentity) -> [ItemReference] {
+		var references: [ItemReference] = []
+		if let certificate = Self.certificate(of: identity) {
+			references += itemReferences([kSecClass as String: kSecClassCertificate, kSecValueRef as String: certificate], itemClass: kSecClassCertificate)
+		}
+		var key: SecKey?
+		if SecIdentityCopyPrivateKey(identity, &key) == errSecSuccess, let key {
+			references += itemReferences([kSecClass as String: kSecClassKey, kSecValueRef as String: key], itemClass: kSecClassKey)
+		}
+		return references
+	}
+
+	private func itemReferences(_ query: [String: Any], itemClass: CFString) -> [ItemReference] {
+		var search = query
+		search[kSecReturnPersistentRef as String] = true
+		search[kSecMatchLimit as String] = kSecMatchLimitAll
+		var result: CFTypeRef?
+		guard SecItemCopyMatching(search as CFDictionary, &result) == errSecSuccess else { return [] }
+		return ((result as? [Data]) ?? []).map { ItemReference(itemClass: itemClass, reference: $0) }
+	}
+
+	private func deleteItems(_ references: [ItemReference]) {
+		for item in references {
+			SecItemDelete([kSecClass as String: item.itemClass, kSecValuePersistentRef as String: item.reference] as CFDictionary)
+		}
+	}
+
+	/// The label of the Keychain's copy of `certificate` ("" for none); nil when it isn't there.
+	private func keychainLabel(of certificate: SecCertificate) throws -> String? {
+		var result: CFTypeRef?
+		let status = SecItemCopyMatching([
+			kSecClass as String: kSecClassCertificate,
+			kSecValueRef as String: certificate,
+			kSecReturnAttributes as String: true
+		] as CFDictionary, &result)
+		if status == errSecItemNotFound {
+			return nil
+		}
+		guard status == errSecSuccess, let attributes = result as? [String: Any] else {
+			Logger.tak.error("Failed to look up a TAK certificate in the Keychain: \(status)")
+			throw TAKCertificateError.keychainError(status)
+		}
+		return attributes[kSecAttrLabel as String] as? String ?? ""
+	}
+
+	/// An identity, its certificate and its key.
+	private func deleteItems(labelled label: String) {
+		for itemClass in [kSecClassIdentity, kSecClassCertificate, kSecClassKey] {
+			SecItemDelete([kSecClass as String: itemClass, kSecAttrLabel as String: label] as CFDictionary)
+		}
+	}
+
+	/// Replaced in place when it's there already, so a failed write leaves the earlier value
+	/// rather than nothing.
+	private func storeData(_ data: Data, account: String) throws {
+		let item: [String: Any] = [
+			kSecClass as String: kSecClassGenericPassword,
+			kSecAttrService as String: service,
+			kSecAttrAccount as String: account
+		]
+		let update = SecItemUpdate(item as CFDictionary, [
+			kSecAttrAccessible as String: accessibility,
+			kSecValueData as String: data
+		] as CFDictionary)
+		switch update {
+		case errSecSuccess:
+			return
+		case errSecItemNotFound:
+			try add(item.merging([
+				kSecAttrAccessible as String: accessibility,
+				kSecValueData as String: data
+			]) { $1 })
+		default:
+			Logger.tak.error("Failed to update a TAK Keychain item: \(update)")
+			throw TAKCertificateError.keychainError(update)
+		}
+	}
+
+	private func loadData(account: String) -> Data? {
+		var item: CFTypeRef?
+		let status = SecItemCopyMatching([
+			kSecClass as String: kSecClassGenericPassword,
+			kSecAttrService as String: service,
+			kSecAttrAccount as String: account,
+			kSecReturnData as String: true
+		] as CFDictionary, &item)
+		guard status == errSecSuccess else { return nil }
+		return item as? Data
+	}
+
+	private func deleteData(account: String) {
+		SecItemDelete([
+			kSecClass as String: kSecClassGenericPassword,
+			kSecAttrService as String: service,
+			kSecAttrAccount as String: account
+		] as CFDictionary)
+	}
+
+	private func storeRecord<Record: Encodable>(_ record: Record, account: String) throws {
+		try storeData(try PropertyListEncoder().encode(record), account: account)
+	}
+
+	private func loadRecord<Record: Decodable>(_ type: Record.Type, account: String) -> Record? {
+		loadData(account: account).flatMap { try? PropertyListDecoder().decode(type, from: $0) }
 	}
 }
 
@@ -759,23 +899,44 @@ enum TAKCertificateError: LocalizedError {
 	case keychainError(OSStatus)
 	case certificateExpired
 	case certificateNotYetValid
+	case notGenerated
+	case customServerTruststoreMissing
+	case customClientMissing
+	case retiredCertificate
+	case inUseAsServerCertificate
+	case inUseAsAcceptedCA
+	case erased
 
 	var errorDescription: String? {
 		switch self {
 		case .importFailed(let status):
-			return "Failed to import PKCS#12: \(securityErrorMessage(status))"
+			return String(localized: "Couldn't import the .p12 file: \(securityErrorMessage(status))")
 		case .noIdentityFound:
-			return "No identity (certificate + private key) found in PKCS#12 file"
+			return String(localized: "No certificate with its private key was found.")
 		case .invalidCertificate:
-			return "Invalid certificate data"
+			return String(localized: "This certificate couldn't be read.")
 		case .invalidPEM:
-			return "Invalid PEM format - ensure file contains a valid certificate"
+			return String(localized: "This isn't a PEM certificate. Choose a .pem file with a certificate in it.")
 		case .keychainError(let status):
-			return "Keychain error: \(securityErrorMessage(status))"
+			return String(localized: "Keychain error: \(securityErrorMessage(status))")
 		case .certificateExpired:
-			return "Certificate has expired"
+			return String(localized: "This certificate has expired.")
 		case .certificateNotYetValid:
-			return "Certificate is not yet valid"
+			return String(localized: "This certificate isn't valid yet.")
+		case .notGenerated:
+			return String(localized: "The TAK certificates haven't been made yet. Turn on the TAK Server first.")
+		case .customServerTruststoreMissing:
+			return String(localized: "Import your server certificate (.p12) again, so the data package can carry what TAK apps need to trust it.")
+		case .customClientMissing:
+			return String(localized: "You've imported your own client CA, so the server only accepts its clients. Import a client .p12 signed by that CA to put in the data package.")
+		case .retiredCertificate:
+			return String(localized: "This is the TAK certificate earlier versions of Pangea and Meshtastic shipped in the app. Its private keys are public, so anyone could use it. Use Pangea's certificates or your own CA.")
+		case .inUseAsServerCertificate:
+			return String(localized: "This certificate is already the TAK server's certificate, so it can't also be an accepted CA. Import the CA that signed your TAK apps' client certificates.")
+		case .inUseAsAcceptedCA:
+			return String(localized: "This certificate is already an accepted CA, so it can't also be the TAK server's certificate. Import the server certificate your CA signed.")
+		case .erased:
+			return String(localized: "The TAK certificates were removed while new ones were being made.")
 		}
 	}
 
@@ -783,6 +944,6 @@ enum TAKCertificateError: LocalizedError {
 		if let message = SecCopyErrorMessageString(status, nil) {
 			return message as String
 		}
-		return "Error code: \(status)"
+		return String(localized: "Error code: \(status)")
 	}
 }

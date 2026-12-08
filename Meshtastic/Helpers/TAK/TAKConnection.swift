@@ -319,8 +319,23 @@ actor TAKConnection {
 		// Check for protocol request in the raw XML
 		// Type t-x-takp-q is a protocol request from client
 		if cotMessage.type == "t-x-takp-q" {
-			await sendProtocolResponse(accepted: true)
+			// Only XML (version 0) is spoken here. Saying yes to anything else would switch the
+			// client to protobuf framing this server can't read; a "no" keeps it on XML.
+			let requested = Self.requestedProtocolVersion(cotMessage.sourceEventXml ?? cotMessage.rawDetailXML ?? "")
+			await sendProtocolResponse(accepted: requested == nil || requested == "0")
 		}
+	}
+
+	/// The `version` of a `<TakRequest>`, if the event has one.
+	static func requestedProtocolVersion(_ xml: String) -> String? {
+		guard let request = xml.range(of: #"<TakRequest\b[^>]*>"#, options: .regularExpression) else { return nil }
+		let tag = xml[request]
+		guard let attribute = tag.range(of: #"\bversion\s*=\s*(['"])[^'"]*\1"#, options: .regularExpression) else { return nil }
+		return tag[attribute]
+			.drop { $0 != "'" && $0 != "\"" }
+			.dropFirst()
+			.prefix { $0 != "'" && $0 != "\"" }
+			.description
 	}
 
 	/// Send protocol response to client

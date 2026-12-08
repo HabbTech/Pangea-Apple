@@ -102,7 +102,9 @@ struct AddContactConfirmationView: View {
 					color: Color(UIColor(hex: UInt32(pendingContact.contact.nodeNum))),
 					circleSize: 60
 				)
-				Text(pendingContact.contact.user.longName)
+				// The name is whatever the link says, so it gets the same one-line treatment as
+				// the question on the new message sheet.
+				Text(NewMessageSheet.oneLineName(pendingContact.contact.user.longName))
 					.font(.headline)
 					.fixedSize(horizontal: false, vertical: true)
 			}
@@ -223,20 +225,15 @@ struct AddContactConfirmationView: View {
 	/// whatever executor the task would otherwise pick up.
 	@MainActor
 	private func addContact(replyAfterAdding: Bool = false) {
-		let base64UrlString: String
-		if claimsInPersonExchange && !confirmsInPersonExchange {
-			// The user did not attest to the in-person exchange, so the claim is stripped
-			// before the contact goes to the radio. Anyone can set that bit in a link.
-			var stripped = pendingContact.contact
-			stripped.manuallyVerified = false
-			guard let data = try? stripped.serializedData() else {
-				failureMessage = String(localized: "Couldn't add this contact. Check that your node is connected and try again.")
-				return
-			}
-			base64UrlString = data.base64EncodedString()
-		} else {
-			base64UrlString = pendingContact.base64UrlString
+		// Anyone can set the trust and ignore bits in a link, so they're stripped before the
+		// contact goes to the radio. The in-person claim comes back only if the user attested to it.
+		var contact = pendingContact.contact.withoutLinkTrustFlags
+		contact.manuallyVerified = claimsInPersonExchange && confirmsInPersonExchange
+		guard let data = try? contact.serializedData() else {
+			failureMessage = String(localized: "Couldn't add this contact. Check that your node is connected and try again.")
+			return
 		}
+		let base64UrlString = data.base64EncodedString()
 		isAdding = true
 		failureMessage = nil
 		Task {

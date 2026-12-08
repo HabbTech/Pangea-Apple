@@ -57,6 +57,13 @@ extension AccessoryManager {
 
 		Logger.tak.debug("Received ATAK packet: \(data.payload.count) bytes from node \(packet.from)")
 
+		// Only a running TAK server has anywhere to send it. Without one, don't decode it or
+		// remember its callsign.
+		guard TAKServerManager.shared.isRunning else {
+			Logger.tak.debug("TAK Server off, ignoring ATAK packet")
+			return
+		}
+
 		// Check if packet is compressed (first bytes 08 01 indicate is_compressed = true)
 		// Compressed packets are sent as duplicates of uncompressed ones, so we ignore them
 		let payload = data.payload
@@ -103,6 +110,13 @@ extension AccessoryManager {
 
 		Logger.tak.debug("Received ATAK_FORWARDER packet: \(data.payload.count) bytes from node \(packet.from)")
 
+		// Only a running TAK server has anywhere to send it. Without one, don't reassemble
+		// transfers or answer them over the air.
+		guard TAKServerManager.shared.isRunning else {
+			Logger.tak.debug("TAK Server off, ignoring ATAK_FORWARDER packet")
+			return
+		}
+
 		let packetCopy = packet
 		let accessoryManagerRef = self
 		Task { @MainActor in
@@ -135,6 +149,13 @@ extension AccessoryManager {
 			return
 		}
 
+		// Shapes, markers and routes are only for TAK apps on a running server; without one,
+		// don't decompress them or save routes to Files.
+		guard TAKServerManager.shared.isRunning else {
+			Logger.tak.debug("TAK Server off, ignoring ATAK V2 packet")
+			return
+		}
+
 		let fromNode = packet.from
 		// Hop off the main actor for everything CPU- or filesystem-heavy:
 		// zstd decompression, CoT XML rebuilding, regex cleanup, KML/zip
@@ -154,27 +175,10 @@ extension AccessoryManager {
 
 				Logger.tak.info("Decompressed ATAK V2 packet from node \(fromNode): \(takPacketV2.callsign)")
 
-				// Convert TAKPacketV2 → CoT XML via SDK builder, then forward
-				// the raw XML directly to TAK clients. Do NOT re-parse through
-				// CoTMessage — that strips shape detail elements (link-point
-				// vertices, strokeColor, fillColor, etc.) that ATAK needs.
-				let builder = MeshtasticTAK.CotXmlBuilder()
-				let rawCotXml = builder.build(takPacketV2)
-				// Strip the XML declaration and collapse formatting whitespace —
-				// TAK clients' TCP streaming parsers expect bare <event>...</event>
-				// on a single line, not a formatted XML document with <?xml ...?>
-				// prologue.
-				//
-				// The prologue match uses a permissive regex (`^\s*<\?xml[^>]*\?>`)
-				// so it's stripped even if the SDK builder ever emits it with
-				// single quotes, a different attribute order, or `standalone="yes"`
-				// — a literal substring match would silently leak the declaration
-				// mid-stream and tear down the TAK TCP connection.
-				//
-				// The inter-tag collapse only targets whitespace that sits between
-				// `>` and `<` so we don't mangle multi-line text content (e.g. a
-				// `<remarks>` chat body with embedded newlines).
-				let cotXml = MeshtasticTAK.CotMeshSanitizer.normalizeCotXml(rawCotXml)
+				guard let cotXml = AccessoryManager.takClientXML(fromV2: takPacketV2) else {
+					Logger.tak.warning("Dropped an ATAK V2 packet from node \(fromNode): its CoT XML isn't well formed")
+					return
+				}
 
 				// Logger.tak.debug("=== Received CoT XML (mesh, \(cotXml.count) chars) ===")
 				// Logger.tak.debug("\(cotXml)")
@@ -185,6 +189,8 @@ extension AccessoryManager {
 
 				// Routes: iTAK ignores b-m-r from TCP streaming. Save as KML
 				// data package to Documents/TAK Routes/ for manual import.
+				// The folder keeps the newest `maxSavedRoutes`, and only a few
+				// "Route Received" notifications go out in any ten minutes.
 				// Both quote styles must be supported — the SDK builder emits
 				// doubles but the regex-cleaned XML or a third-party emitter
 				// could yield singles, and skipping the KML write would let
@@ -194,14 +200,18 @@ extension AccessoryManager {
 					if let (fileName, zipData) = RouteDataPackageGenerator.generateDataPackage(routeXml: cotXml),
 					   let savedURL = RouteDataPackageGenerator.saveToDocuments(fileName: fileName, zipData: zipData) {
 						Logger.tak.info("Route data package saved: \(savedURL.path)")
-						let routeName = RouteDataPackageGenerator.extractRouteName(routeXml: cotXml) ?? "Unknown Route"
+						let routeName = RouteDataPackageGenerator.extractRouteName(routeXml: cotXml) ?? String(localized: "Unknown Route")
 						await MainActor.run {
+							guard RouteDataPackageGenerator.notificationLimiter.allow() else {
+								Logger.tak.info("Route saved without a notification: too many routes recently")
+								return
+							}
 							let mgr = LocalNotificationManager()
 							mgr.notifications.append(Notification(
 								id: UUID().uuidString,
-								title: "Route Received",
+								title: String(localized: "Route Received"),
 								subtitle: routeName,
-								content: "Saved to Files → Pangea → TAK Routes. Open in iTAK to import."
+								content: String(localized: "Saved to Files → Pangea → TAK Routes. Open in iTAK to import.")
 							))
 							mgr.schedule()
 						}
@@ -213,6 +223,39 @@ extension AccessoryManager {
 				Logger.tak.error("Failed to decompress ATAK V2 packet: \(error.localizedDescription)")
 			}
 		}
+	}
+
+	/// The CoT XML TAK apps get for a V2 packet off the mesh.
+	///
+	/// Convert TAKPacketV2 → CoT XML via SDK builder, then forward the raw XML
+	/// directly to TAK clients. Do NOT re-parse through CoTMessage — that strips
+	/// shape detail elements (link-point vertices, strokeColor, fillColor, etc.)
+	/// that ATAK needs.
+	///
+	/// Strip the XML declaration and collapse formatting whitespace — TAK clients'
+	/// TCP streaming parsers expect bare <event>...</event> on a single line, not
+	/// a formatted XML document with <?xml ...?> prologue. The prologue match uses
+	/// a permissive regex (`^\s*<\?xml[^>]*\?>`) so it's stripped even if the SDK
+	/// builder ever emits it with single quotes, a different attribute order, or
+	/// `standalone="yes"` — a literal substring match would silently leak the
+	/// declaration mid-stream and tear down the TAK TCP connection. The inter-tag
+	/// collapse only targets whitespace that sits between `>` and `<` so we don't
+	/// mangle multi-line text content (e.g. a `<remarks>` chat body with embedded
+	/// newlines).
+	///
+	/// The SDK escapes markup but keeps characters XML doesn't allow at all; a
+	/// control character in a callsign or chat from the mesh would make every
+	/// connected TAK app drop the event or the connection, so they're taken out.
+	///
+	/// The SDK also escapes a whole character at a time, so `&`, `<`, `>` or a quote
+	/// followed by a combining mark (`&` + U+0301 is one character) is left raw, and
+	/// a raw detail from the mesh is passed on as it came. An event no XML parser can
+	/// read is nil, to be dropped rather than sent to every connected TAK app.
+	nonisolated static func takClientXML(fromV2 takPacketV2: MeshtasticTAK.TAKPacketV2) -> String? {
+		let rawCotXml = MeshtasticTAK.CotXmlBuilder().build(takPacketV2)
+		let cotXml = MeshtasticTAK.CotMeshSanitizer.normalizeCotXml(rawCotXml).xmlCharactersOnly
+		guard XMLParser(data: Data(cotXml.utf8)).parse() else { return nil }
+		return cotXml
 	}
 
 	// MARK: - Send TAK V2 Packet to Mesh

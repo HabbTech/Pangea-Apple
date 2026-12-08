@@ -126,6 +126,9 @@ struct ESP32BLEOTASheet: View {
 						let digest = SHA256.hash(data: data)
 						return Data(digest)
 					}.value
+					// The radio rejects an image that does not match this hash, so checking it
+					// against the download record covers the bytes actually transferred.
+					try FirmwareIntegrity.shared.checkBeforeFlash(digest: sha256Digest, from: binFileURL)
 					
 					// 2. Send the reboot command via existing connection
 					Logger.services.info("📡 [ESP32 BLE OTA] Step 2: sending reboot into OTA mode")
@@ -159,6 +162,10 @@ struct ESP32BLEOTASheet: View {
 				await ota.startOTA(binURL: binFileURL, desiredPeripheral: peripheral?.identifier)
 				Logger.services.info("📡 [ESP32 BLE OTA] Transfer returned, status \(String(describing: ota.otaStatus), privacy: .public)")
 
+			} catch let error as FirmwareIntegrity.IntegrityError {
+				ota.statusMessage = error.localizedDescription
+				ota.otaStatus = .error
+				releaseRadio()
 			} catch is CancellationError {
 				// Dismissing the sheet cancels this task mid-sleep, which arrives here as a
 				// thrown cancellation rather than the guard below. Not a failure.

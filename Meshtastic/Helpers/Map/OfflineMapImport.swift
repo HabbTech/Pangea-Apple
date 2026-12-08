@@ -82,7 +82,11 @@ enum OfflineMapImportValidator {
 			guard let header = PMTilesArchive.header(url: fileURL) else {
 				throw OfflineMapImportError.invalidHeader
 			}
-			return try validate(header: header, fileSize: Int64(fileSize))
+			let metadata = try validate(header: header, fileSize: Int64(fileSize))
+			guard PMTilesArchive.hasSoundLayout(url: fileURL, header: header, fileSize: UInt64(fileSize)) else {
+				throw OfflineMapImportError.invalidHeader
+			}
+			return metadata
 		case .mbtiles:
 			guard let archive = MBTilesArchive(url: fileURL),
 				archive.hasTileData,
@@ -102,6 +106,10 @@ enum OfflineMapImportValidator {
 	static func validate(header: PMTilesHeader, fileSize: Int64) throws -> OfflineMapImportMetadata {
 		guard header.tileType == .png || header.tileType == .jpeg || header.tileType == .webp || header.tileType == .mvt else {
 			throw OfflineMapImportError.unsupportedTileType
+		}
+		// Past this no tile can be looked up.
+		guard header.maxZoom <= PMTilesArchive.maxZoom else {
+			throw OfflineMapImportError.invalidZoomRange
 		}
 		return try validate(
 			bounds: header.bounds,

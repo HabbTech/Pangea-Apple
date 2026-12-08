@@ -232,8 +232,6 @@ targets:
       - path: "Meshtastic/Resources/AppIcon_MPowered.icon"
       - path: "Meshtastic/Resources/docs"
         type: folder
-      - path: "Meshtastic/Resources/Certificates"
-        type: folder
       - path: "Localizable.xcstrings"
       - path: "Settings.bundle"
       # Must be compiled into Meshtastic.momd and land in the bundle: the Core Data ->
@@ -800,9 +798,6 @@ schemes:
           isEnabled: true
         - variable: "PUBLIC_MQTT_PASSWORD"
           value: "large4cats"
-          isEnabled: true
-        - variable: "TRANSLATIONS_GITHUB_TOKEN"
-          value: ""
           isEnabled: true
     test:
       config: Debug

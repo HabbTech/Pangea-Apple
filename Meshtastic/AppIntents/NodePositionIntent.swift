@@ -16,6 +16,8 @@ struct NodePositionIntent: AppIntent {
 	var nodeNum: Int
 
 	static let title: LocalizedStringResource = "Get Node Position"
+	// Tells where another node is, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 	static let description: IntentDescription = "Fetch the latest position of a cetain node"
 
 	func perform() async throws -> some IntentResult & ReturnsValue<CLPlacemark> {

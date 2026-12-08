@@ -94,6 +94,9 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 	let firmwareType: FirmwareType
 	let architecture: Architecture
 	let releaseNotes: String?
+	/// Digests of the files this app downloaded. A file in Documents with the right name is
+	/// not enough to count as downloaded; see `FirmwareIntegrity`.
+	let integrity: FirmwareIntegrity
 	
 	let versionMajor, versionMinor, versionPatch: Int
 	
@@ -102,8 +105,10 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 		hardware: DeviceHardwareEntity,
 		platformioTarget: String? = nil,
 		type: FirmwareType? = nil,
-		localeTags: [String] = []
+		localeTags: [String] = [],
+		integrity: FirmwareIntegrity = .shared
 	) throws {
+		self.integrity = integrity
 		// Keep artifact identity separate from fallback hardware metadata. A flavor target such as
 		// `thinknode_m1-inkhud` must never silently become the catalog's `thinknode_m1` target.
 		guard let target = platformioTarget ?? hardware.platformioTarget, !target.isEmpty else {
@@ -156,16 +161,13 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 		)
 		self.remoteUrl = self.remoteUrlCandidates.first
 
-		if FileManager.default.fileExists(atPath: localUrl.path) {
-			self.status = .downloaded
-		} else {
-			self.status = .notDownloaded
-		}
+		self.status = integrity.isTrusted(localUrl) ? .downloaded : .notDownloaded
 	}
 	
 	@MainActor
-	init(localFile url: URL, fallbackArchitecture: Architecture? = nil) throws {
+	init(localFile url: URL, fallbackArchitecture: Architecture? = nil, integrity: FirmwareIntegrity = .shared) throws {
 		self.localUrl = url
+		self.integrity = integrity
 		
 		let fileName = url.lastPathComponent
 		
@@ -225,11 +227,7 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 		self.versionId = version
 		self.platformioTarget = target
 		
-		if FileManager.default.fileExists(atPath: url.path) {
-			self.status = .downloaded
-		} else {
-			self.status = .notDownloaded
-		}
+		self.status = integrity.isTrusted(url) ? .downloaded : .notDownloaded
 		
 		// Look up the architecture for this file
 		let context = PersistenceController.shared.container.mainContext
@@ -295,7 +293,7 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 	}
 
 	@MainActor
-	func download() async throws {
+	func download(using session: URLSession = .shared) async throws {
 		guard !remoteUrlCandidates.isEmpty else {
 			throw FirmwareFileError.unknownRemoteURL
 		}
@@ -307,7 +305,7 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 		for candidateRemoteUrl in remoteUrlCandidates {
 			try Task.checkCancellation()
 			do {
-				let (tempLocalUrl, response) = try await URLSession.shared.download(from: candidateRemoteUrl)
+				let (tempLocalUrl, response) = try await session.download(from: candidateRemoteUrl)
 
 				if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
 					if httpResponse.statusCode == 404 {
@@ -316,11 +314,17 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 					throw URLError(.badServerResponse)
 				}
 
+				// Hash before the file lands in the Files-visible folder, so the record
+				// describes exactly what came over the network.
+				let digest = try FirmwareIntegrity.sha256Hex(ofFileAt: tempLocalUrl)
+				integrity.forget(fileName: localUrl.lastPathComponent)
+
 				if FileManager.default.fileExists(atPath: localUrl.path) {
 					try FileManager.default.removeItem(at: localUrl)
 				}
 
 				try FileManager.default.moveItem(at: tempLocalUrl, to: localUrl)
+				integrity.record(digest: digest, forFileName: localUrl.lastPathComponent)
 				self.status = .downloaded
 				return
 			} catch let urlError as URLError where urlError.code == .cancelled {
@@ -331,6 +335,7 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 		}
 
 		try? FileManager.default.removeItem(at: localUrl)
+		integrity.forget(fileName: localUrl.lastPathComponent)
 		let finalError = lastError ?? URLError(.badServerResponse)
 		// Every candidate 404ing means this release has no build for the board, which is
 		// not a download failure — releases older than the board never will have one.
@@ -338,6 +343,31 @@ class FirmwareFile: ObservableObject, Hashable, Equatable {
 		throw finalError
 	}
 	
+	/// A file is on disk under this name but the app has no matching record of downloading it:
+	/// one from before downloads were recorded, or one put there through the Files app. It is
+	/// listed so it can be deleted, never installed.
+	var hasUnverifiedCopy: Bool {
+		status != .downloaded && status != .downloading && FileManager.default.fileExists(atPath: localUrl.path)
+	}
+
+	/// Whether a copy can be fetched from the release: it has somewhere to download from, and
+	/// the release wasn't found to have no build for it. A custom build put there by hand has none.
+	var canDownload: Bool {
+		!remoteUrlCandidates.isEmpty && status != .unavailable
+	}
+
+	/// Re-check the file just before it is handed to an installer. A file changed or replaced
+	/// since it was listed goes back to needing a download instead of being flashed.
+	@MainActor
+	func confirmStillDownloaded() -> Bool {
+		guard status == .downloaded else { return false }
+		if integrity.isTrusted(localUrl, usingCache: false) { return true }
+		Logger.services.error("Firmware \(self.localUrl.lastPathComponent, privacy: .public) no longer matches its download; asking for a fresh download")
+		integrity.forget(fileName: localUrl.lastPathComponent)
+		status = .notDownloaded
+		return false
+	}
+
 	static func validFilenameSuffixes(forArchitecture: Architecture) -> [FirmwareType] {
 		switch forArchitecture {
 		case .esp32, .esp32C3, .esp32S3, .esp32C6:

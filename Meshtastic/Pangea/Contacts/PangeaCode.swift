@@ -139,6 +139,9 @@ enum PangeaCode {
 		var nodeNum: Int64
 		/// Present when the invite came from a link or QR code.
 		var contact: SharedContact?
+		/// Set only for a code read by the camera. A QR code is scanned with the person in front of
+		/// you, so the key it carries counts as one the user chose to add.
+		var scannedInPerson = false
 
 		var id: Int64 { nodeNum }
 		var code: String { PangeaCode.code(for: nodeNum) }
@@ -146,6 +149,15 @@ enum PangeaCode {
 			guard let name = contact?.user.longName, !name.isEmpty else { return nil }
 			return name
 		}
+		/// The same person with nothing the link carried, as if their code were typed.
+		var codeOnly: Invite { Invite(nodeNum: nodeNum) }
+	}
+
+	/// `invite(from:)` for text the camera read from a QR code.
+	static func scannedInvite(from text: String) -> Invite? {
+		guard var invite = invite(from: text) else { return nil }
+		invite.scannedInPerson = true
+		return invite
 	}
 
 	/// Accepts "@4KQ2-F9MX", "4kq2f9mx", "!a1b2c3d4", pangea:// links and Meshtastic contact links.
@@ -195,8 +207,9 @@ enum PangeaCode {
 		return URL(string: "\(scheme)://\(contactHost)/\(raw)#\(data.base64EncodedString().base64ToBase64url())")
 	}
 
+	/// A link only carries who someone is and their key. Trust and ignore flags in it are dropped.
 	private static func decodeContact(_ fragment: String) -> SharedContact? {
 		guard let data = Data(base64Encoded: fragment.base64urlToBase64()) else { return nil }
-		return try? SharedContact(serializedBytes: data)
+		return (try? SharedContact(serializedBytes: data))?.withoutLinkTrustFlags
 	}
 }

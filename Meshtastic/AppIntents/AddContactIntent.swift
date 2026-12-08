@@ -10,6 +10,8 @@ import MeshtasticProtobufs
 
 struct AddContactIntent: AppIntent {
 	static let title: LocalizedStringResource = "Add Contact"
+	// Changes the radio or its settings, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 	static let description: IntentDescription = "Takes a Pangea contact URL and saves it to the nodes database"
 
 	@Parameter(title: "Contact URL", description: "The URL for the node to add")
@@ -35,8 +37,12 @@ struct AddContactIntent: AppIntent {
 			try await requestConfirmation(
 				result: .result(dialog: "Add this Pangea contact to your nodes?")
 			)
+			// The link can't vouch for itself: its trust and ignore bits are dropped.
+			guard let data = try? parsed.contact.withoutLinkTrustFlags.serializedData() else {
+				throw AppIntentErrors.AppIntentError.message("The URL is not a valid Pangea contact link")
+			}
 			do {
-				try await AccessoryManager.shared.addContactFromURL(base64UrlString: parsed.payload)
+				try await AccessoryManager.shared.addContactFromURL(base64UrlString: data.base64EncodedString())
 			} catch {
 				throw AppIntentErrors.AppIntentError.message("Failed to add/parse contact data: \(error.localizedDescription)")
 			}

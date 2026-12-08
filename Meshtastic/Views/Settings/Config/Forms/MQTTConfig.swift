@@ -18,7 +18,7 @@ extension ModuleConfig.MQTTConfig: ConfigFormMessage {
 		proxyToClientEnabled = entity.proxyToClientEnabled
 		address = entity.address ?? ""
 		username = entity.username ?? ""
-		password = entity.password ?? ""
+		password = entity.radioMqttPassword() ?? ""
 		root = entity.root ?? "msh"
 		encryptionEnabled = entity.encryptionEnabled
 		// The old screen always wrote this false. It now round-trips from the entity.
@@ -81,6 +81,13 @@ struct MQTTConfig: View {
 		if tlsRequired { config.tlsEnabled = true }
 	}
 
+	/// Saving would send the radio an empty MQTT password in place of the one it has: the field
+	/// is empty because this phone has no copy (see `RadioSecretStore.isMissing`), after a
+	/// restore onto a new phone say. The radio sends it again when it next connects.
+	static func dropsPassword(_ config: ModuleConfig.MQTTConfig, node: NodeInfoEntity?, secrets: RadioSecretStore = .shared) -> Bool {
+		config.password.isEmpty && node?.mqttConfig?.isMissingRadioMqttPassword(secrets) == true
+	}
+
 	static func overlay(node: NodeInfoEntity? = nil) -> ConfigFormOverlay<ModuleConfig.MQTTConfig> {
 		typealias Condition = ConfigFormCondition<ModuleConfig.MQTTConfig>
 		let publicServer = Condition.satisfies(F.address, usesPublicServer)
@@ -134,15 +141,22 @@ struct MQTTConfig: View {
 			node: node, title: "MQTT", overlay: Self.overlay(node: node),
 			normalize: { Self.normalize($0, tlsRequired: tlsRequired) },
 			reconcile: { config, env in Self.reconcile(&config, tlsRequired: env.firmwareAtLeast(Self.tlsRequiredFirmware)) },
+			canSave: { !Self.dropsPassword($0, node: node) },
 			request: accessoryManager.requestMqttModuleConfig,
 			save: { config, from, to in
 				_ = try await accessoryManager.saveMQTTConfig(config: config, fromUser: from, toUser: to)
 			},
-			leading: { _ in
+			leading: { config in
 				if let dutyCycle, dutyCycle > 0, dutyCycle < 100 {
 					Text("Your region has a \(dutyCycle)% duty cycle. MQTT is not advised when you are duty cycle restricted, the extra traffic will quickly overwhelm your LoRa mesh.")
 						.font(.callout)
 						.foregroundColor(.red)
+				}
+				if Self.dropsPassword(config.wrappedValue, node: node) {
+					Label("MQTT settings can't be saved without the MQTT password. Reconnect to the radio to load it, or enter it again.",
+						  systemImage: "exclamationmark.triangle.fill")
+						.font(.caption)
+						.foregroundStyle(.orange)
 				}
 			},
 			trailing: { _ in

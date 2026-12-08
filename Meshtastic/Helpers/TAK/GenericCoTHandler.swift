@@ -29,6 +29,7 @@ final class GenericCoTHandler {
 
 	/// Pending outgoing fountain transfers awaiting ACK
 	private var pendingTransfers: [UInt32: PendingTransfer] = [:]
+	private static let pendingTransferLifetime: TimeInterval = 5 * 60
 
 	private init() {}
 
@@ -150,10 +151,15 @@ final class GenericCoTHandler {
 
 		let transferId = FountainCodec.shared.generateTransferId()
 		let packets = FountainCodec.shared.encode(data: payload, transferId: transferId)
+		// Too large for one transfer: refuse it rather than track a transfer that never goes.
+		guard !packets.isEmpty else { throw GenericCoTError.encodingFailed }
 
 		Logger.tak.info("Sending fountain-coded CoT: \(payload.count) bytes → \(packets.count) blocks, xferId=\(transferId)")
 
-		// Track pending transfer
+		// Track pending transfer. One never acknowledged is dropped after a while, so they
+		// don't pile up.
+		let now = Date()
+		pendingTransfers = pendingTransfers.filter { now.timeIntervalSince($0.value.startTime) < Self.pendingTransferLifetime }
 		pendingTransfers[transferId] = PendingTransfer(
 			transferId: transferId,
 			totalBlocks: packets.count,

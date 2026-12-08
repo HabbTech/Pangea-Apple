@@ -262,6 +262,7 @@ extension NodeBackupManager {
 			dst.showTranslatedMessage = src.showTranslatedMessage
 			dst.snr = src.snr
 			dst.xeddsaSigned = src.xeddsaSigned
+			dst.unconfirmedSender = src.unconfirmedSender
 			if let fromNum = src.fromUser?.num, let liveUser = usersByNum[fromNum] {
 				dst.fromUser = liveUser
 			}

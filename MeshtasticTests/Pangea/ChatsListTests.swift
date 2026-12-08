@@ -159,6 +159,17 @@ struct ChatRowModelTests {
 		#expect(row == ChatRowModel(title: "Ann Lee", preview: "hi there", date: Date(timeIntervalSince1970: 1_700_000_000), unread: 2, avatar: .person(num: 10, shortName: "AL")))
 	}
 
+	@Test func unconfirmedDirectMessageIsNotPreviewedAsTheirs() {
+		let ann = user(11, "Ann Lee", short: "AL")
+		let claimed = message("it's me, new number", from: ann, at: 1_700_000_000)
+		claimed.unconfirmedSender = true
+		let row = ChatRowModel.make(chat: .dm(ann), last: claimed, unread: 1, name: radioName)
+		#expect(row.preview == "Unverified message")
+		#expect(!row.preview.contains("new number"))
+		claimed.unconfirmedSender = false
+		#expect(ChatRowModel.make(chat: .dm(ann), last: claimed, unread: 1, name: radioName).preview == "it's me, new number")
+	}
+
 	@Test func groupAndEveryone() {
 		let ann = user(10, "Ann Lee", short: "AL")
 		let hike = channel(2, "Hike")

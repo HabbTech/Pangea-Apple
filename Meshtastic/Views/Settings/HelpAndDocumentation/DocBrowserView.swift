@@ -191,7 +191,7 @@ struct DocBrowserView: View {
 						// Refresh labels from cache so titles appear as pages complete
 						startLabelTranslations()
 					case .finished:
-						// Pause so the final upload result is visible before dismissal
+						// Pause so the finished state is visible before dismissal
 						Task {
 							try? await Task.sleep(nanoseconds: 10_000_000_000)
 							await MainActor.run {
@@ -286,10 +286,6 @@ struct DocBrowserView: View {
 		labelTranslationTask = Task(priority: .userInitiated) {
 			let service = DocTranslationService.shared
 
-			// Try to fetch community nav labels and search index (fast CDN download)
-			await CommunityTranslationFetcher.shared.fetchNavLabels(languageCode: languageCode)
-			await CommunityTranslationFetcher.shared.fetchSearchIndex(languageCode: languageCode)
-
 			let postFetchLabels = await MainActor.run { translatedLabels }
 
 			var updates: [String: String] = [:]
@@ -324,8 +320,9 @@ struct DocBrowserView: View {
 		}
 	}
 
-	/// Runs the doc translation pipeline: community CDN download first, then on-device
-	/// translation if a backend is available, otherwise prompt to download the language pack.
+	/// Runs the doc translation pipeline: on-device translation if a backend is available,
+	/// otherwise prompt to download the language pack. Pangea's docs are translated on the
+	/// device only; upstream's community translations are of Meshtastic's docs, not these.
 	/// Reloads the bundle afterward so the browser switches to the translated folder in-session.
 	private func kickoffTranslation() {
 		prefetchTask?.cancel()
@@ -333,12 +330,6 @@ struct DocBrowserView: View {
 		prefetchTask = Task {
 			let languageCode = Bundle.main.documentationLanguageCode
 			guard languageCode != "en" else { return }
-
-			// Community translations need no on-device backend — try them first.
-			let built = await CommunityTranslationFetcher.shared.buildTranslatedFolder(languageCode: languageCode)
-			if built {
-				await MainActor.run { bundle.load() }
-			}
 
 			if !isUsingTranslatedFolder {
 				switch await DocTranslationService.shared.translationBackendStatus(for: languageCode) {

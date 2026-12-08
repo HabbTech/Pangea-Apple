@@ -75,6 +75,25 @@ struct DirectMessageSummaryTests {
 		#expect(summary?.payload == "visible")
 	}
 
+	@Test("an unconfirmed direct message isn't previewed as theirs")
+	@MainActor
+	func actorHidesUnconfirmedMessageText() async throws {
+		let container = try makeContainer()
+		let context = container.mainContext
+		let local = insertUser(num: 130, into: context)
+		let peer = insertUser(num: 230, into: context)
+		let other = insertUser(num: 330, into: context)
+
+		insertMessage(id: 30, timestamp: 100, payload: "Send the code to this number", participants: (peer, local), unconfirmedSender: true, into: context)
+		insertMessage(id: 31, timestamp: 100, payload: "see you at noon", participants: (other, local), into: context)
+		try context.save()
+
+		let summaries = try await DirectMessageSummaryActor(modelContainer: container).summaries(for: [peer.num, other.num])
+
+		#expect(summaries[peer.num]?.payload == String(localized: "Unverified message"))
+		#expect(summaries[other.num]?.payload == "see you at noon")
+	}
+
 	@Test("actor counts only unread conversation messages")
 	@MainActor
 	func actorCountsUnreadConversationMessages() async throws {
@@ -219,6 +238,7 @@ struct DirectMessageSummaryTests {
 		isEmoji: Bool = false,
 		admin: Bool = false,
 		portNum: Int32 = 1,
+		unconfirmedSender: Bool = false,
 		into context: ModelContext
 	) {
 		let message = MessageEntity()
@@ -231,6 +251,7 @@ struct DirectMessageSummaryTests {
 		message.isEmoji = isEmoji
 		message.admin = admin
 		message.portNum = portNum
+		message.unconfirmedSender = unconfirmedSender
 		context.insert(message)
 	}
 }

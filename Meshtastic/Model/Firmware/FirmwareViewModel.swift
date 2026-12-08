@@ -46,18 +46,21 @@ class FirmwareViewModel: ObservableObject {
 	/// keeps the previous generic-only behavior.
 	let preferredRegion: RegionCodes
 	private let localFirmwareStorageURL: URL
+	private let integrity: FirmwareIntegrity
 
 	init(
 		forHardware: DeviceHardwareEntity,
 		platformioTarget: String? = nil,
 		preferredRegion: RegionCodes = .unset,
 		localFirmwareStorageURL: URL = FirmwareFile.localFirmwareStorageURL,
+		integrity: FirmwareIntegrity = .shared,
 		automaticallyRefresh: Bool = true
 	) {
 		self.hardware = forHardware
 		self.platformioTarget = platformioTarget ?? forHardware.platformioTarget
 		self.preferredRegion = preferredRegion
 		self.localFirmwareStorageURL = localFirmwareStorageURL
+		self.integrity = integrity
 		if automaticallyRefresh {
 			Task {
 				refresh()
@@ -89,7 +92,8 @@ class FirmwareViewModel: ObservableObject {
 							hardware: hardware,
 							platformioTarget: hardwarePlatformioTarget,
 							type: firmwareType,
-							localeTags: localeTags
+							localeTags: localeTags,
+							integrity: integrity
 						)
 						newFirmwareList[firmwareFile.localUrl.lastPathComponent] = firmwareFile
 					}
@@ -99,7 +103,8 @@ class FirmwareViewModel: ObservableObject {
 						firmware: release,
 						hardware: hardware,
 						platformioTarget: hardwarePlatformioTarget,
-						localeTags: localeTags
+						localeTags: localeTags,
+						integrity: integrity
 					)
 					newFirmwareList[firmwareFile.localUrl.lastPathComponent] = firmwareFile
 				}
@@ -128,11 +133,18 @@ class FirmwareViewModel: ObservableObject {
 				do {
 					let firmwareFile = try FirmwareFile(
 						localFile: url,
-						fallbackArchitecture: hardwareArchitecture
+						fallbackArchitecture: hardwareArchitecture,
+						integrity: integrity
 					)
 					if firmwareFile.platformioTarget != hardwarePlatformioTarget {
 						// Skip if this is not for the current hardware we are dealing with
 						continue
+					}
+					// Only files this app downloaded, unchanged since, can be installed. Anything
+					// else in this Files-visible folder is listed as not verified, so it can be
+					// deleted, but never offered for install.
+					if firmwareFile.status != .downloaded {
+						Logger.services.info("Firmware file not downloaded by the app: \(url.lastPathComponent, privacy: .public)")
 					}
 					
 					if newFirmwareList[firmwareFile.localUrl.lastPathComponent] != nil {
@@ -192,7 +204,8 @@ class FirmwareViewModel: ObservableObject {
 	
 	func downloadedFirmware(includeInProgressDownloads: Bool = true) -> [FirmwareFile] {
 		if includeInProgressDownloads {
-			return firmwareFiles.filter( { $0.status == .downloading || $0.status == .downloaded })
+			// Unverified copies are listed too, so they can be deleted.
+			return firmwareFiles.filter( { $0.status == .downloading || $0.status == .downloaded || $0.hasUnverifiedCopy })
 		} else {
 			return firmwareFiles.filter( { $0.status == .downloaded })
 		}
@@ -208,6 +221,7 @@ class FirmwareViewModel: ObservableObject {
 
 		// 2. Perform Disk I/O
 		for file in filesToDelete {
+			integrity.forget(fileName: file.localUrl.lastPathComponent)
 			do {
 				try FileManager.default.removeItem(at: file.localUrl)
 				deletedFiles.insert(file)

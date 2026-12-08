@@ -46,6 +46,9 @@ struct ContactProfile: Codable, Equatable {
 	var isContact = false
 	/// Their radio name when they were saved, to show while the radio doesn't know them.
 	var contactName: String?
+	/// When their card last arrived, so the oldest go first past `ProfileStore.maxCardOnlyProfiles`.
+	/// A card saved before this was kept is dated once, at the first load after the update.
+	var cardReceivedAt: Date?
 
 	enum CardSource: String, Codable {
 		case direct, group
@@ -93,6 +96,7 @@ extension ContactProfile {
 		// Missing from files saved before Contacts existed.
 		isContact = container.tolerant(Bool.self, forKey: .isContact, decoder) ?? false
 		contactName = container.tolerant(String.self, forKey: .contactName, decoder)
+		cardReceivedAt = container.tolerant(Date.self, forKey: .cardReceivedAt, decoder)
 	}
 }
 
@@ -197,6 +201,18 @@ final class ProfileStore: ObservableObject {
 			me = saved.me
 			contacts = saved.contacts
 			groupSends = saved.groupSends
+			// Cards saved before arrival times were kept have none. They're all dated now, once,
+			// at this load, so that past the limit they go in order with everyone else's instead
+			// of never going (a card that arrives is always dated, so it would always go first).
+			let stamp = Date()
+			var stamped = false
+			for (num, profile) in contacts where profile.card != nil && profile.cardReceivedAt == nil {
+				contacts[num]?.cardReceivedAt = stamp
+				stamped = true
+			}
+			if stamped, !loss.happened {
+				save()
+			}
 			if loss.happened {
 				// Part of the file couldn't be read (a downgrade, say). Keep a copy of it
 				// before the next save writes it out without that part, then save what
@@ -283,11 +299,16 @@ final class ProfileStore: ObservableObject {
 
 	/// `channel` is the group it was heard in, or nil for a private (PKI) card. Returns
 	/// false when it was ignored: anyone in a group can send a card in someone else's
-	/// name, so a group card never replaces one that came privately from their key.
+	/// name, so a group card never replaces one that came privately from their key, and
+	/// never names a saved contact. Who else a group may name is `ProfileRules.acceptsGroupCard`.
+	/// It's also ignored when it would be the first to go past the limit itself (see
+	/// `pruneCardOnlyProfiles`): a group card from a made-up number doesn't push out a card
+	/// that came privately. `now` is replaced only by tests.
 	@discardableResult
-	func receivedCard(_ card: ProfileCard, from num: Int64, channel: Int32?, groupKey: String? = nil) -> Bool {
-		var profile = contacts[num] ?? ContactProfile()
-		if channel != nil, profile.cardSource == .direct {
+	func receivedCard(_ card: ProfileCard, from num: Int64, channel: Int32?, groupKey: String? = nil, now: Date = Date()) -> Bool {
+		let previous = contacts[num]
+		var profile = previous ?? ContactProfile()
+		if channel != nil, profile.cardSource == .direct || profile.isContact {
 			return false
 		}
 		profile.card = card
@@ -296,15 +317,71 @@ final class ProfileStore: ObservableObject {
 			profile.lastChannel = channel
 			profile.lastGroupKey = groupKey
 		}
+		profile.cardReceivedAt = now
+		contacts[num] = profile
+		// Put in the same order as everyone else's: if it's the one to go, what was there stays.
+		if cardOnlyOverflow(cap: Self.maxCardOnlyProfiles, keeping: nil).contains(num) {
+			contacts[num] = previous
+			Logger.pangea.info("👤 [Profiles] A card past the limit would have been the first to go; not kept")
+			return false
+		}
 		if card.photoVersion == 0, profile.savedPhotoVersion != 0 {
 			// They removed their photo.
 			profile.savedPhotoVersion = 0
+			contacts[num] = profile
 			try? FileManager.default.removeItem(at: photoURL(String(num)))
 			photoCache[num] = nil
 		}
-		contacts[num] = profile
+		pruneCardOnlyProfiles(keeping: num)
 		save()
 		return true
+	}
+
+	/// Most people kept who are only a card that arrived: not saved to Contacts and with no
+	/// nickname. Cards come from anyone with a private key to us or in one of our groups, and
+	/// every one is kept and the whole file rewritten on each, so without a limit a flood of
+	/// cards from made-up numbers grows it for good.
+	static let maxCardOnlyProfiles = 500
+
+	/// Drops the card-only people beyond `cap`, with their photos. Saved contacts and nicknames
+	/// always stay, and so does `num`, the card just taken.
+	///
+	/// Cards heard in a group go first: anyone with the group's key could have sent one. A card
+	/// that came privately is what stops a group card from putting another name on that person
+	/// (see `receivedCard`), so those go only once no group card is left, and a flood of group
+	/// cards can't push one out. Within each, the card that came longest ago goes first. One saved
+	/// before arrival times were kept is dated at the first load after the update (see `init`).
+	func pruneCardOnlyProfiles(keeping num: Int64, cap: Int = ProfileStore.maxCardOnlyProfiles) {
+		let oldest = cardOnlyOverflow(cap: cap, keeping: num)
+		guard !oldest.isEmpty else { return }
+		for oldNum in oldest {
+			contacts[oldNum] = nil
+			photoCache[oldNum] = nil
+			try? FileManager.default.removeItem(at: photoURL(String(oldNum)))
+		}
+		Logger.pangea.info("👤 [Profiles] Dropped the \(oldest.count, privacy: .public) oldest card(s) past the limit of \(cap, privacy: .public)")
+	}
+
+	/// The card-only people past `cap`, in the order they go (see `pruneCardOnlyProfiles`).
+	/// `kept` counts towards the limit but is never among them.
+	private func cardOnlyOverflow(cap: Int, keeping kept: Int64?) -> [Int64] {
+		func isCardOnly(_ profile: ContactProfile) -> Bool { !profile.isContact && profile.nickname == nil }
+		let cardOnly = contacts.filter { isCardOnly($0.value) }
+		let overage = cardOnly.count - cap
+		guard overage > 0 else { return [] }
+		return cardOnly
+			.filter { $0.key != kept }
+			.sorted { lhs, rhs in
+				let lhsPrivate = lhs.value.cardSource == .direct
+				let rhsPrivate = rhs.value.cardSource == .direct
+				if lhsPrivate != rhsPrivate { return rhsPrivate }
+				let lhsDate = lhs.value.cardReceivedAt ?? .distantFuture
+				let rhsDate = rhs.value.cardReceivedAt ?? .distantFuture
+				// By number when the times are the same, so the same cards go every time.
+				return lhsDate == rhsDate ? lhs.key < rhs.key : lhsDate < rhsDate
+			}
+			.prefix(overage)
+			.map(\.key)
 	}
 
 	func savePhoto(_ data: Data, version: UInt32, for num: Int64) {
@@ -382,6 +459,11 @@ final class ProfileStore: ObservableObject {
 		guard let last = groupSends[key] else { return true }
 		let since = now.timeIntervalSince(last.date)
 		return last.version != version || since > interval || since < 0
+	}
+
+	/// When my card last went to this group, if it has.
+	func lastGroupSend(_ key: String) -> Date? {
+		groupSends[key]?.date
 	}
 
 	func markGroupSent(_ key: String, version: UInt32) {

@@ -25,7 +25,7 @@ func getStoreAndForwardMessageIds(seconds: Int, context: ModelContext) -> [UInt3
 		predicate: #Predicate { $0.messageTimestamp >= milleseconds }
 	)
 	let fetchedMessages = (try? context.fetch(descriptor)) ?? []
-	return fetchedMessages.map { UInt32($0.messageId) }
+	return fetchedMessages.map(\.packetId)
 }
 
 func getTraceRoute(id: Int64, context: ModelContext) -> TraceRouteEntity? {

@@ -148,6 +148,98 @@ enum CoreDataMigrationService {
 		}
 	}
 
+	/// Remembers which kept copies `clearSecretsFromKeptStores` has done: their size and date as
+	/// it left them, by path. A file changed since (a newer copy under the same name) is done again.
+	static let clearedKeptStoresKey = "pangeaClearedKeptStores"
+
+	/// The copies of a store kept on disk as the user's fallback for their chats: the old Core
+	/// Data store an upgrade imported (`Meshtastic-coredata-backup.sqlite`, and older ones under
+	/// a timestamp), and a store that failed to open, renamed aside as `<store>-broken-<time>`
+	/// (see PersistenceController). Each still holds the radio's private key and its Wi-Fi and
+	/// MQTT passwords, and goes into iCloud and computer backups.
+	///
+	/// Each gets what a node backup gets (`NodeBackupManager.runSQLiteCompaction`): its WAL folded
+	/// in and gone, those columns emptied where its model has them, the file rebuilt so they
+	/// aren't in its free space either. The copy is kept and still opens with its chats. One that
+	/// can't be done (it doesn't open, or the space ran out) is kept out of device backups until
+	/// a later launch manages it. Done once per copy.
+	///
+	/// Run at launch once the old chats' import has finished: the one waiting to be imported
+	/// isn't touched.
+	static func clearSecretsFromKeptStores(
+		in directories: [URL] = defaultSearchDirectories,
+		brokenStorePrefix: String = "Meshtastic.store-broken-",
+		defaults: UserDefaults = .standard
+	) async {
+		let copies = keptStoreCopies(in: directories, brokenStorePrefix: brokenStorePrefix)
+		guard !copies.isEmpty else { return }
+		var done = defaults.dictionary(forKey: clearedKeptStoresKey) as? [String: String] ?? [:]
+		let pending = copies.filter { done[$0.path] != fileStamp($0) }
+		guard !pending.isEmpty else { return }
+		let cleared: [(URL, Bool)] = await Task.detached(priority: .utility) {
+			pending.map { ($0, clearSecrets(inKeptStore: $0)) }
+		}.value
+		for (copy, ok) in cleared where ok {
+			done[copy.path] = fileStamp(copy)
+		}
+		// Copies that are gone don't need remembering.
+		done = done.filter { FileManager.default.fileExists(atPath: $0.key) }
+		defaults.set(done, forKey: clearedKeptStoresKey)
+	}
+
+	/// The kept copies' main files in these folders (not their `-wal`/`-shm`).
+	static func keptStoreCopies(in directories: [URL], brokenStorePrefix: String = "Meshtastic.store-broken-") -> [URL] {
+		let fm = FileManager.default
+		var copies: [URL] = []
+		for directory in directories {
+			let backupName = backupStoreURL(forLegacy: legacyStoreFile(in: directory)).lastPathComponent
+			let names = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+			for name in names where name.hasPrefix(backupName) || name.hasPrefix(brokenStorePrefix) {
+				guard !name.hasSuffix("-wal"), !name.hasSuffix("-shm"), !name.hasSuffix("-journal") else { continue }
+				copies.append(directory.appendingPathComponent(name))
+			}
+		}
+		return copies
+	}
+
+	/// - Returns: whether the copy no longer holds the secrets.
+	nonisolated private static func clearSecrets(inKeptStore copy: URL) -> Bool {
+		let fm = FileManager.default
+		let sidecars = ["-wal", "-shm"].map { URL(fileURLWithPath: copy.path + $0) }
+		do {
+			try NodeBackupManager.runSQLiteCompaction(at: copy)
+			// Out of WAL mode now, so these hold nothing it needs, and the WAL may hold old values.
+			for sidecar in sidecars where fm.fileExists(atPath: sidecar.path) {
+				try fm.removeItem(at: sidecar)
+			}
+			setExcludedFromBackup(false, [copy])
+			Logger.data.info("⬆️ Cleared the radio secrets from the kept copy \(copy.lastPathComponent, privacy: .public)")
+			return true
+		} catch {
+			// Out of device backups until it's done, rather than in them with the secrets.
+			setExcludedFromBackup(true, [copy] + sidecars.filter { fm.fileExists(atPath: $0.path) })
+			Logger.data.error("⬆️ Couldn't clear the radio secrets from \(copy.lastPathComponent, privacy: .public); kept out of device backups: \(error.localizedDescription, privacy: .public)")
+			return false
+		}
+	}
+
+	nonisolated private static func setExcludedFromBackup(_ excluded: Bool, _ files: [URL]) {
+		for file in files {
+			var url = file
+			var values = URLResourceValues()
+			values.isExcludedFromBackup = excluded
+			try? url.setResourceValues(values)
+		}
+	}
+
+	/// A file's size and modification date, to tell whether it changed since.
+	nonisolated private static func fileStamp(_ file: URL) -> String? {
+		guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+			  let size = attributes[.size] as? Int64,
+			  let modified = attributes[.modificationDate] as? Date else { return nil }
+		return "\(size)-\(modified.timeIntervalSince1970)"
+	}
+
 	/// Performs the full Core Data → SwiftData migration.
 	///
 	/// The import is all-or-nothing: rows are inserted into a dedicated context that is only

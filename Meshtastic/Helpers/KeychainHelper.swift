@@ -15,6 +15,10 @@ class KeychainHelper {
 	/// Clear App Data removes the ones not synced through iCloud Keychain.
 	static let privateKeyPrefix = "PrivateKeyNode"
 
+	/// Where the docs translation uploader, since removed, kept a GitHub token. Nothing reads it
+	/// now; every launch and Clear App Data remove it (see `deleteAll(service:)`).
+	static let retiredTranslationsService = "com.meshtastic.translations"
+
 	private init() {}
 
 	func save(
@@ -119,5 +123,19 @@ class KeychainHelper {
 			if deleted != errSecSuccess && deleted != errSecItemNotFound { deletedAll = false }
 		}
 		return deletedAll
+	}
+
+	/// Deletes every item of `service`, whatever its account and whether or not it syncs. For a
+	/// service nothing in the app uses any more.
+	/// - Returns: false if they couldn't be deleted (the phone hasn't been unlocked yet, say).
+	@discardableResult
+	func deleteAll(service: String) -> Bool {
+		let query: [String: Any] = [
+			kSecClass as String: kSecClassGenericPassword,
+			kSecAttrService as String: service,
+			kSecAttrSynchronizable as String: kSecAttrSynchronizableAny
+		]
+		let status = SecItemDelete(query as CFDictionary)
+		return status == errSecSuccess || status == errSecItemNotFound
 	}
 }

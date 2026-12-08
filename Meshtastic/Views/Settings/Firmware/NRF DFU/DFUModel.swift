@@ -51,7 +51,19 @@ class DFUViewModel: NSObject, ObservableObject {
     ///   - zipFileUrl: The local URL of the Firmware Zip file
     func startDFU(peripheral: CBPeripheral, zipFileUrl: URL) {
         
-        guard let firmware = try? DFUFirmware(urlToZipFile: zipFileUrl) else {
+        // Read the bytes once, check them, and flash those same bytes.
+        guard let zipData = try? Data(contentsOf: zipFileUrl) else {
+			Logger.services.error("NRF DFU: could not read the firmware zip")
+            self.state = .error("Invalid Zip File")
+            return
+        }
+        do {
+			try FirmwareIntegrity.shared.checkBeforeFlash(data: zipData, from: zipFileUrl)
+        } catch {
+            self.state = .error(error.localizedDescription)
+            return
+        }
+        guard let firmware = try? DFUFirmware(zipFile: zipData) else {
 			Logger.services.error("NRF DFU: could not read the firmware zip")
             self.state = .error("Invalid Zip File")
             return

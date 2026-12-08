@@ -56,7 +56,7 @@ struct DeleteNodeButton: View {
 								dismiss()
 							}
 						} catch {
-							Logger.data.error("Failed to delete node \(deleteNode.user?.longName ?? "Unknown".localized, privacy: .public)")
+							Logger.data.error("Failed to delete node \(deleteNode.user?.longName ?? "Unknown".localized, privacy: .private)")
 						}
 					}
 				}

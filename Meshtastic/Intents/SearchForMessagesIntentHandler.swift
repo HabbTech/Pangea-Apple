@@ -30,7 +30,8 @@ final class SearchForMessagesIntentHandler: NSObject, INSearchForMessagesIntentH
 				return []
 			}
 
-			var results = fetched.filter { !$0.admin && !$0.isEmoji }
+			// A DM whose sender couldn't be confirmed isn't handed to Siri under their name.
+			var results = fetched.filter { !$0.admin && !$0.isEmoji && !$0.unconfirmedSender }
 
 			if let conversationIds = intent.conversationIdentifiers, !conversationIds.isEmpty {
 				let dmNums = Set(conversationIds.compactMap { convId -> Int64? in

@@ -401,7 +401,7 @@ extension BLEConnection {
 			Task { try await self.handlePeripheralError(error: error) }
 			return
 		}
-		Logger.transport.debug("🛜 [BLE] Did update value for \(characteristic.meshtasticCharacteristicName, privacy: .public)=\(characteristic.value ?? Data(), privacy: .public)")
+		Logger.transport.debug("🛜 [BLE] Did update value for \(characteristic.meshtasticCharacteristicName, privacy: .public)=\(characteristic.value ?? Data(), privacy: .private)")
 
 		guard let value = characteristic.value else { return }
 		

@@ -19,6 +19,9 @@ enum FountainConstants {
 	/// Maximum payload size per block
 	static let blockSize = 220
 
+	/// The most one transfer can carry: the header holds the block count in one byte.
+	static let maxTransferSize = Int(UInt8.max) * blockSize
+
 	/// Header size for data blocks
 	static let dataHeaderSize = 11
 
@@ -176,11 +179,18 @@ final class FountainCodec {
 	/// - Parameters:
 	///   - data: The data to encode (should include transfer type prefix)
 	///   - transferId: Unique transfer ID for this transmission
-	/// - Returns: Array of encoded block packets ready for transmission
+	/// - Returns: Array of encoded block packets ready for transmission; empty when the data is
+	///   empty or larger than `FountainConstants.maxTransferSize`
 	func encode(data: Data, transferId: UInt32) -> [Data] {
 		// Guard against empty data
 		guard !data.isEmpty else {
 			Logger.tak.warning("Fountain encode: empty data")
+			return []
+		}
+		// The header carries the block count in one byte and the length in two, so anything
+		// larger can't be described (and would trap converting them).
+		guard data.count <= FountainConstants.maxTransferSize else {
+			Logger.tak.warning("Fountain encode: \(data.count) bytes is over the \(FountainConstants.maxTransferSize) byte limit")
 			return []
 		}
 		// swiftlint:disable:next identifier_name
@@ -310,6 +320,9 @@ final class FountainCodec {
 		// swiftlint:disable:next identifier_name
 		let K = data[8]
 		let totalLength = (UInt16(data[9]) << 8) | UInt16(data[10])
+		// Senders only fountain-code payloads of at least `fountainThreshold` bytes, so a
+		// real transfer has two or more source blocks; anything else is malformed.
+		guard K >= 2 else { return nil }
 
 		return FountainDataHeader(transferId: transferId, seed: seed, K: K, totalLength: totalLength)
 	}
@@ -539,6 +552,7 @@ final class FountainCodec {
 	private func sampleRobustSolitonDegree(_ rng: inout JavaRandom, K: Int) -> Int {
 		let cdf = buildRobustSolitonCDF(K: K)
 		let u = rng.nextDouble()
+		guard K >= 1 else { return 1 }
 
 		for d in 1...K where u <= cdf[d] {
 			return d
@@ -549,9 +563,9 @@ final class FountainCodec {
 	/// Build CDF for Robust Soliton distribution
 	// swiftlint:disable:next identifier_name
 	private func buildRobustSolitonCDF(K: Int, c: Double = 0.1, delta: Double = 0.5) -> [Double] {
-		// Guard against K <= 0
-		guard K > 0 else {
-			return [1.0]  // Single element CDF
+		// Guard against K <= 1: with one block every degree is 1
+		guard K > 1 else {
+			return K == 1 ? [0.0, 1.0] : [1.0]
 		}
 
 		// Ideal Soliton distribution

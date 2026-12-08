@@ -165,6 +165,8 @@ final class DocBundle {
 
 	func load() {
 		let languageCode = Bundle.main.documentationLanguageCode
+		// Pangea: pages an earlier version downloaded from upstream's translations aren't shown.
+		TranslationCache.removeDownloadedTranslationsOnce()
 
 		// Try loading from pre-rendered translated folder first
 		if languageCode != "en", let translatedPages = loadTranslated(languageCode: languageCode) {

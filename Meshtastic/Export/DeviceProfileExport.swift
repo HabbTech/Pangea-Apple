@@ -76,7 +76,7 @@ extension NetworkConfigEntity {
 		var config = Config.NetworkConfig()
 		config.wifiEnabled = wifiEnabled
 		config.wifiSsid = wifiSsid ?? ""
-		config.wifiPsk = wifiPsk ?? ""
+		config.wifiPsk = radioWifiPassword() ?? ""
 		config.ntpServer = ntpServer ?? ""
 		config.ethEnabled = ethEnabled
 		config.enabledProtocols = UInt32(truncatingIfNeeded: enabledProtocols)
@@ -137,7 +137,7 @@ extension SecurityConfigEntity {
 	var protoConfig: Config.SecurityConfig {
 		var config = Config.SecurityConfig()
 		config.publicKey = publicKey ?? Data()
-		config.privateKey = privateKey ?? Data()
+		config.privateKey = radioPrivateKey() ?? Data()
 		// The proto `adminKey` is a positional repeated field (index 0/1/2 map back to
 		// adminKey/adminKey2/adminKey3 on import), so preserve slots — nil/empty middle slots stay
 		// as empty entries and only trailing empties are trimmed.
@@ -167,7 +167,7 @@ extension MQTTConfigEntity {
 		config.proxyToClientEnabled = proxyToClientEnabled
 		config.address = address ?? ""
 		config.username = username ?? ""
-		config.password = password ?? ""
+		config.password = radioMqttPassword() ?? ""
 		config.root = root ?? ""
 		config.encryptionEnabled = encryptionEnabled
 		config.jsonEnabled = jsonEnabled
@@ -373,6 +373,14 @@ extension StatusMessageConfigEntity {
 // MARK: - DeviceProfile assembly
 
 extension NodeInfoEntity {
+
+	/// The radio has a Wi-Fi or MQTT password this phone has no copy of (see
+	/// `RadioSecretStore.isMissing`). An export would hold an empty one, and importing it would
+	/// blank the password on the radio it goes to, so it isn't made until the radio has sent
+	/// its settings again.
+	func isMissingRadioPasswords(_ secrets: RadioSecretStore = .shared) -> Bool {
+		networkConfig?.isMissingRadioWifiPassword(secrets) == true || mqttConfig?.isMissingRadioMqttPassword(secrets) == true
+	}
 
 	/// Assembles a `DeviceProfile` from the node's persisted configuration. Only the configs that
 	/// have been received from the device are included; missing configs are left at their proto

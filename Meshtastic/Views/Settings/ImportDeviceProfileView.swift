@@ -195,6 +195,18 @@ struct ImportDeviceProfileView: View {
 				}
 			}
 
+			if plan.securityHeldBack {
+				Section {
+					VStack(alignment: .leading, spacing: 2) {
+						Label(ImportItemKind.securityConfig.displayName, systemImage: "slash.circle")
+							.foregroundColor(.secondary)
+						Text("This file has no private key and this phone doesn't have the radio's, so importing these settings would give the radio a new one. Reconnect to the radio and import again.")
+							.font(.caption)
+							.foregroundColor(.secondary)
+					}
+				}
+			}
+
 			Section("Sections to Import") {
 				ForEach(plan.presentSections) { section in
 					sectionRow(section)

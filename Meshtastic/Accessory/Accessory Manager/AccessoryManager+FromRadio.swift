@@ -186,31 +186,45 @@ extension AccessoryManager {
 
 		updateDevice(key: \.num, value: Int64(myNodeInfo.myNodeNum))
 
-		// Defensive cross-device guard: if this connect landed on another radio's database
-		// without going through the switch flow's clear+restore, reset before ingesting
-		// anything for the new radio. Nodes carry no owner column — the store is global — so
-		// any path that reaches here with a different radio's data (switch to a never-seen
-		// radio, interrupted switch + auto-reconnect, BLE restore) would otherwise merge the
-		// two node sets ("nodes bleeding across databases").
+		// This is where the radio says who it is, and where the store is decided: the store's own
+		// radio, over whatever link, keeps it; a different radio has it backed up, cleared and its
+		// own backup restored before anything of its lands. Nodes carry no owner column — the store
+		// is global — so any path that reaches here with a different radio's data (Pair a Different
+		// Radio, a Connect-tab switch to a radio not known before connecting, an interrupted switch
+		// plus auto-reconnect, BLE restore) would otherwise merge the two node sets ("nodes
+		// bleeding across databases").
 		//
-		// Trigger only when the store has a MyInfoEntity for a DIFFERENT node and NONE for the
-		// connecting one. A backup restored for this radio always contains its own MyInfo row,
-		// so a legitimate switch+restore never trips this — including legacy backups that may
-		// carry extra foreign rows from the pre-fix bleed era.
-		await defensiveResetIfForeignDatabase(
-			incomingNodeNum: Int64(myNodeInfo.myNodeNum),
-			incomingDeviceId: myNodeInfo.deviceID
-		)
+		// One decision at a time: a connect step that times out while the copy is being made
+		// retries with a new connection, whose my-node-info must wait for this one to finish and
+		// then decide on the store as it is then, not on a half-done one.
+		while let inFlight = storeIdentityDecision {
+			_ = await inFlight.value
+		}
+		let incomingDeviceId = myNodeInfo.deviceID
+		let incomingNodeNum = Int64(myNodeInfo.myNodeNum)
+		let decision = Task { @MainActor in
+			await self.defensiveResetIfForeignDatabase(incomingNodeNum: incomingNodeNum, incomingDeviceId: incomingDeviceId)
+		}
+		storeIdentityDecision = decision
+		let accepted = await decision.value
+		storeIdentityDecision = nil
+		guard accepted else { return }
 
 		let myInfoId = await MeshPackets.shared.myInfoPacket(myInfo: myNodeInfo, peripheralId: connectedDeviceId)
 
 		// Move this radio's backup onto its device id if it is still filed under a node number, and
-		// collapse anything left behind by earlier renumbers. Cheap after the first connect.
-		await NodeBackupManager.shared.adoptLegacyBackups(
-			deviceId: myNodeInfo.deviceID,
-			nodeNum: Int64(myNodeInfo.myNodeNum),
-			peripheralId: connectedDeviceId
-		)
+		// collapse anything left behind by earlier renumbers. Cheap after the first connect. Not
+		// waited for: it takes its turn behind other backup work (a first-launch rebuild of every
+		// backup can take a while), and the rest of the radio's download mustn't wait with it.
+		// Only a Bluetooth id names a radio, so only that is given for finding copies by link.
+		let linkNamesRadio = activeConnection?.device.transportType == .ble
+		Task { @MainActor in
+			await NodeBackupManager.shared.adoptLegacyBackups(
+				deviceId: incomingDeviceId,
+				nodeNum: incomingNodeNum,
+				peripheralId: linkNamesRadio ? connectedDeviceId : nil
+			)
+		}
 
 		// Resolve on a throwaway context, NOT the long-lived main context. After a database clear
 		// (manual reset, or the clear inside a device switch) the main context can still hold an
@@ -247,68 +261,154 @@ extension AccessoryManager {
 		initializeTAKBridge()
 	}
 
-	/// Detects a connect that landed on a different radio's database (no MyInfo row for the
-	/// connecting node, but rows for other nodes) and resets: back up the foreign radio's data
-	/// so nothing is lost, clear the store, repoint the container, and refresh the UI. See the
-	/// call site in `handleMyInfo` for when this can happen. No-ops for a fresh install (no
-	/// MyInfo rows) and for reconnects/restores (a MyInfo row for the incoming node exists).
-	private func defensiveResetIfForeignDatabase(incomingNodeNum: Int64, incomingDeviceId: Data) async {
+	/// A radio's record in the store (`MyInfoEntity`), as `identifyRadio` reads it.
+	struct StoreRadio: Equatable, Sendable {
+		let nodeNum: Int64
+		let deviceId: Data?
+		let peripheralId: String?
+	}
+
+	/// Who the radio that has just identified itself is, against the store's own records.
+	enum RadioIdentity: Equatable {
+		/// The store has this radio's record: the store is its, over whatever link.
+		case ownRadio
+		/// The store's radio under a new number (a firmware upgrade renumbers it).
+		case renumbered(from: Int64)
+		/// Another radio.
+		case different
+	}
+
+	/// Decides whether the radio sending `nodeNum` and `deviceId` is the store's own radio.
+	/// Its node number is proof, and so is its device id, the radio's own hardware identifier,
+	/// which holds over every link and survives a re-pair. A link's id is proof only when it
+	/// names a radio and neither side has a device id to say otherwise: iOS names one radio by
+	/// a Bluetooth peripheral id, but a serial port or an address is a place another radio can
+	/// be plugged into or reached at. Two device ids that differ are two radios.
+	nonisolated static func identifyRadio(
+		nodeNum: Int64,
+		deviceId: Data,
+		link: (peripheralId: String, transport: TransportType)?,
+		among radios: [StoreRadio]
+	) -> RadioIdentity {
+		if radios.contains(where: { $0.nodeNum == nodeNum }) {
+			return .ownRadio
+		}
+		if !deviceId.isEmpty, let same = radios.first(where: { $0.deviceId == deviceId }) {
+			return .renumbered(from: same.nodeNum)
+		}
+		if let link, link.transport == .ble,
+		   let same = radios.first(where: { $0.peripheralId == link.peripheralId }),
+		   deviceId.isEmpty || (same.deviceId ?? Data()).isEmpty {
+			return .renumbered(from: same.nodeNum)
+		}
+		return .different
+	}
+
+	/// Decides the store once the connected radio has said who it is (see `identifyRadio`). The
+	/// store's own radio keeps it, over any link, and the store's radio under a new number has
+	/// it renumbered. For a different radio the store is backed up (a checked copy, as the
+	/// switch takes), cleared, and that radio's own newest backup restored into it, before
+	/// anything of its lands. No-op for a fresh install (no record of any radio).
+	/// - Returns: false when the store's radio couldn't be backed up. Then nothing is cleared,
+	///   and this radio is let go of before anything of its lands in that store; the user is
+	///   told why, and the next connect tries again.
+	private func defensiveResetIfForeignDatabase(incomingNodeNum: Int64, incomingDeviceId: Data) async -> Bool {
 		// Fresh throwaway context: no stale registrations, and this runs before any ingest for
 		// the new radio, so what it sees is exactly what the previous session left behind.
 		let checkContext = ModelContext(context.container)
 		guard let myInfos = try? checkContext.fetch(FetchDescriptor<MyInfoEntity>()), !myInfos.isEmpty else {
-			return // Fresh/empty store — nothing to protect.
+			return true // Fresh/empty store — nothing to protect.
 		}
-		let nums = myInfos.map(\.myNodeNum)
-		guard !nums.contains(incomingNodeNum) else {
-			return // The store already belongs to (or was restored for) this radio.
-		}
-
-		// Same radio, new number. A firmware upgrade to 2.8 changes the node number a radio
-		// reports, and everything the app stored is keyed to the old one. A match means this is that
-		// radio under a new number rather than a different radio — renumber the store instead of
-		// throwing it away.
-		//
-		// device_id is the radio's own hardware identifier, so it holds over TCP and serial where
-		// there is no BLE identifier, and it survives a re-pair. The MyInfo row also records the
-		// peripheral it came from, which is the fallback for radios that report no device id.
-		if !incomingDeviceId.isEmpty,
-		   let sameRadio = myInfos.first(where: { $0.deviceId == incomingDeviceId }) {
-			await renumberStore(from: sameRadio.myNodeNum, to: incomingNodeNum, deviceId: incomingDeviceId)
-			return
-		}
-		if let connectedDeviceId = activeConnection?.device.id.uuidString,
-		   let sameRadio = myInfos.first(where: { $0.peripheralId == connectedDeviceId }) {
-			await renumberStore(from: sameRadio.myNodeNum, to: incomingNodeNum, deviceId: incomingDeviceId)
-			return
+		let radios = myInfos.map { StoreRadio(nodeNum: $0.myNodeNum, deviceId: $0.deviceId, peripheralId: $0.peripheralId) }
+		let link = activeConnection.map { (peripheralId: $0.device.id.uuidString, transport: $0.device.transportType) }
+		switch Self.identifyRadio(nodeNum: incomingNodeNum, deviceId: incomingDeviceId, link: link, among: radios) {
+		case .ownRadio:
+			return true
+		case .renumbered(let oldNum):
+			await renumberStore(from: oldNum, to: incomingNodeNum, deviceId: incomingDeviceId)
+			return true
+		case .different:
+			break
 		}
 
-		Logger.data.warning("💾 [Database] Connected to node \(incomingNodeNum.toHex(), privacy: .public) but the store belongs to \(nums.map { $0.toHex() }.joined(separator: ", "), privacy: .public) — backing up and resetting to prevent cross-device node bleed")
+		let nums = radios.map(\.nodeNum)
+		Logger.data.warning("💾 [Database] Connected to node \(incomingNodeNum.toHex(), privacy: .public) but the store belongs to \(nums.map { $0.toHex() }.joined(separator: ", "), privacy: .public) — backing up, clearing and restoring this radio's own backup")
 
 		// Preserve the previous radio's data exactly like the switch flow would have. Flush before
 		// copying the store files or the backup misses anything still waiting on a debounced save.
 		await MeshPackets.shared.flushDebouncedSaves()
-		if let previousNum = nums.first {
-			let previousName = devices.first(where: { $0.num == previousNum })?.longName
-			// The outgoing radio's own device id, not the one now connected.
-			let previousDeviceId = myInfos.first(where: { $0.myNodeNum == previousNum })?.deviceId
-			_ = await NodeBackupManager.shared.createBackup(
-				forNode: previousNum,
-				deviceId: previousDeviceId,
-				nodeName: previousName
-			)
+		let previousNum = nums[0]
+		let previousName = devices.first(where: { $0.num == previousNum })?.longName
+		// The outgoing radio's own device id, not the one now connected.
+		let previousDeviceId = radios.first(where: { $0.nodeNum == previousNum })?.deviceId
+		// Checked, as the switch's is: the store is cleared only once a copy of it could bring it back.
+		let backup = await NodeBackupManager.shared.createBackup(
+			forNode: previousNum,
+			deviceId: previousDeviceId,
+			nodeName: previousName
+		)
+		guard case .success = backup else {
+			let reason: String
+			if case .skipped(let why) = backup { reason = why } else { reason = "" }
+			Logger.data.error("💾 [Database] Couldn't back up \(previousNum.toHex(), privacy: .public) before the reset; leaving its data alone and letting go of \(incomingNodeNum.toHex(), privacy: .public): \(reason, privacy: .public)")
+			await refuseRadioData(BackupError.notSaved(String(localized: "Pangea didn't connect to this radio, because it couldn't first save a copy of the messages from your other radio. \(reason)")))
+			return false
 		}
 
-		let cleared = await MeshPackets.shared.clearDatabase(includeRoutes: false)
-		if !cleared {
-			// A half-cleared store must not receive this radio's dump (that IS the bleed).
-			// Escalate to a guaranteed-empty store; the foreign radio's data was backed up above.
-			Logger.data.error("💾 [Database] clearDatabase failed during cross-device reset — escalating to store destruction")
-			PersistenceController.shared.destroyStoreAndRecreateContainer()
+		guard let appState else {
+			// Wired up at launch; without it the views can't be unmounted around the clear, so the
+			// store is left as it is and this radio let go of, rather than risk the crash.
+			Logger.data.error("💾 [Database] No app state to clear the store under; letting go of \(incomingNodeNum.toHex(), privacy: .public)")
+			await refuseRadioData(BackupError.notSaved(String(localized: "Pangea didn't connect to this radio, because it couldn't first save a copy of the messages from your other radio.")))
+			return false
 		}
-		// Pops views, repoints the container (recreating the MeshPackets actor), and bumps
-		// databaseResetID so @Query views rebind before the new radio's data starts landing.
-		await resetDatabaseAfterClear()
+		// The same clear and restore as the Connect tab's switch, on the one container: the
+		// store is emptied, and this radio's own newest backup (by node number, or by device id
+		// for a renumbered radio) is brought back into it, so its earlier chats are there when
+		// its data starts landing. With no backup it starts fresh.
+		let restored = await clearAndRestoreDatabase(
+			forNode: incomingNodeNum,
+			targetDeviceId: incomingDeviceId.isEmpty ? nil : incomingDeviceId,
+			accessoryManager: self,
+			appState: appState,
+			router: nil,
+			selectedTab: nil
+		)
+		switch restored {
+		case .success:
+			Logger.data.info("💾 [Database] Restored the backup of \(incomingNodeNum.toHex(), privacy: .public) after the reset")
+		case .skipped(let reason):
+			Logger.data.warning("💾 [Database] The backup of \(incomingNodeNum.toHex(), privacy: .public) wasn't restored after the reset: \(reason, privacy: .public)")
+		case .noBackupFound:
+			Logger.data.info("💾 [Database] No backup of \(incomingNodeNum.toHex(), privacy: .public); it starts fresh")
+		}
+		finishRadioChange(accessoryManager: self, appState: appState)
+		return true
+	}
+
+	/// Ends a connect whose radio's data mustn't land in the store, before any of it does: the
+	/// rest of what it sends is dropped (`refusesRadioData`, until the next connect), and the
+	/// connect fails with `error`, which the Connect and pairing screens show. Like a connection
+	/// error that shouldn't reconnect, it isn't retried on its own; the next connect tries again.
+	private func refuseRadioData(_ error: Error) async {
+		refusesRadioData = true
+		Logger.data.warning("💾 [Database] Refusing this radio's data: \(error.localizedDescription, privacy: .public)")
+		shouldAutomaticallyConnectToPreferredPeripheralAfterError = false
+		lastConnectionError = error
+		if let connectionStepper {
+			await connectionStepper.cancelCurrentlyExecutingStep(withError: error, cancelFullProcess: true)
+		} else {
+			try? await closeConnection()
+			updateState(.discovering)
+		}
+	}
+
+	/// Whether a connection error is a refusal to take a radio's data (see `refuseRadioData`): the
+	/// message says what happened and what to do, so the standard screens show it as it is and
+	/// nothing writes over it until the next connect.
+	nonisolated static func isRefusal(_ error: Error?) -> Bool {
+		if case .notSaved? = error as? BackupError { return true }
+		return false
 	}
 
 	/// Rewrites the store from the node number this radio used to report to the one it reports
@@ -321,7 +421,9 @@ extension AccessoryManager {
 		// store files, and anything still waiting on a debounced save would not be in them yet.
 		await MeshPackets.shared.flushDebouncedSaves()
 		let previousName = devices.first(where: { $0.num == oldNum })?.longName
-		// Same physical radio either side of the renumber, so the backup keys on the id it reports now.
+		// Same physical radio either side of the renumber, so the backup keys on the id it reports
+		// now. Checked like every copy; one that fails isn't kept, and the renumber goes ahead
+		// anyway: it rewrites the store rather than clearing it.
 		_ = await NodeBackupManager.shared.createBackup(forNode: oldNum, deviceId: deviceId, nodeName: previousName)
 
 		// Detail views bound to the old node have to unmount before its identity changes
@@ -592,10 +694,10 @@ extension AccessoryManager {
 					return
 				}
 				if routerNode.storeForwardConfig != nil {
-					routerNode.storeForwardConfig?.lastRequest = Int32(storeAndForwardMessage.history.lastRequest)
+					routerNode.storeForwardConfig?.lastRequest = Int32(clamping: storeAndForwardMessage.history.lastRequest)
 				} else {
 					let newConfig = StoreForwardConfigEntity()
-					newConfig.lastRequest = Int32(storeAndForwardMessage.history.lastRequest)
+					newConfig.lastRequest = Int32(clamping: storeAndForwardMessage.history.lastRequest)
 					context.insert(newConfig)
 					routerNode.storeForwardConfig = newConfig
 				}
@@ -675,6 +777,11 @@ extension AccessoryManager {
 			let targetNum: Int64
 			let traceRoute: TraceRouteEntity
 			if initiatedByUs, let existingTraceRoute {
+				// Only the node we traced answers; anyone else who heard our request id could make up a route.
+				if let expected = existingTraceRoute.node?.num, Int64(packet.from) != expected {
+					Logger.mesh.warning("🪧 Ignoring a trace route response for \(packet.decoded.requestID, privacy: .public) from \(packet.from.toHex(), privacy: .public), which is not the node we traced")
+					return
+				}
 				traceRoute = existingTraceRoute
 				originatorNum = deviceNum
 				targetNum = existingTraceRoute.node?.num ?? Int64(packet.from)
@@ -821,6 +928,7 @@ extension AccessoryManager {
 				manager.schedule()
 			}
 
+			TraceRouteEntity.pruneOldest(in: context)
 			do {
 				try context.save()
 				Logger.data.info("💾 Saved Trace Route")

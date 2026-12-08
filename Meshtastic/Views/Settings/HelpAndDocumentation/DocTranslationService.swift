@@ -87,28 +87,6 @@ actor DocTranslationService {
 		uiStringCache.removeAll()
 	}
 
-	/// Exports all cached UI string translations for a given language as a dictionary.
-	/// Keys are the source English strings, values are translated strings.
-	func exportUIStringCache(for languageCode: String) -> [String: String] {
-		let prefix = "\(languageCode)#"
-		var result: [String: String] = [:]
-		for (key, value) in uiStringCache where key.hasPrefix(prefix) {
-			let source = String(key.dropFirst(prefix.count))
-			result[source] = value
-		}
-		return result
-	}
-
-	/// Imports pre-translated UI strings into the cache (e.g., from community nav-labels.json).
-	func importUIStringCache(_ labels: [String: String], for languageCode: String) {
-		for (source, translated) in labels {
-			let key = "\(languageCode)#\(source)"
-			if uiStringCache[key] == nil {
-				uiStringCache[key] = translated
-			}
-		}
-		Logger.docs.info("DocTranslationService: Imported \(labels.count, privacy: .public) nav labels for \(languageCode, privacy: .public)")
-	}
 	// MARK: - Search Index
 
 	/// Generates a translated search index for all pages by translating titles and extracting
@@ -197,9 +175,6 @@ actor DocTranslationService {
 	func translatedHTMLString(for page: DocPage) async -> String? {
 		guard !isEnglish() else { return nil }
 
-		// Don't run on-device translation while community download is building the folder
-		if await CommunityTranslationFetcher.shared.isBuildingFolder { return nil }
-
 		let languageCode = currentLanguageCode()
 
 		// Prefer markdown source; fall back to HTML if not bundled
@@ -239,32 +214,8 @@ actor DocTranslationService {
 
 			Logger.docs.info("DocTranslationService: Translating \(page.id, privacy: .public) to \(languageCode, privacy: .public)")
 
-			// Try community translations first (available to all users, no on-device model needed)
-			let communityFetched = await CommunityTranslationFetcher.shared.fetchIfAvailable(
-				page: page,
-				languageCode: languageCode,
-				sourceFile: sourceFile,
-				sourceHash: sourceHash
-			)
-			if communityFetched,
-			   let cachedURL = await TranslationCache.shared.retrieve(
-				sourceFile: sourceFile,
-				languageCode: languageCode,
-				currentHash: sourceHash
-			   ),
-			   let cachedContent = try? String(contentsOf: cachedURL, encoding: .utf8) {
-				if useMarkdown {
-					let htmlBody = MarkdownConverter.convert(cachedContent)
-					return MarkdownConverter.wrapInHTMLDocument(
-						htmlBody, title: page.title, pageId: page.id,
-						languageCode: languageCode
-					)
-				}
-				return cachedContent
-			}
-
-			// Fall back to on-device translation
-
+			// Pangea: translated on the device only. Upstream's community translations are of
+			// Meshtastic's docs, not Pangea's, so they're never downloaded.
 			if useMarkdown {
 				// Translate the markdown source
 				guard let translatedMd = await self.translateMarkdown(page: page, targetLanguage: languageCode) else {
@@ -420,9 +371,6 @@ actor DocTranslationService {
 	func prefetchAll() async {
 		if activePrefetchTask != nil { return }
 
-		// Don't run on-device translation while community download is building the folder
-		if await CommunityTranslationFetcher.shared.isBuildingFolder { return }
-
 		let languageCode = currentLanguageCode()
 		guard languageCode != "en" else { return }
 
@@ -435,19 +383,8 @@ actor DocTranslationService {
 		}
 
 		let totalPages = orderedPages.count
-		let uploadTotal = totalPages + 3 // pages + nav-labels.json + search-index.json + manifest.json
-		let participateInDistributedTranslations = UserDefaults.standard.object(forKey: "participateInDistributedTranslations") as? Bool ?? false
 
 		updateProgress(.translating(completed: 0, total: totalPages, description: orderedPages.first?.title ?? "Starting"))
-
-		// Bulk-download community translations first (fast, no on-device model needed)
-		let communityCount = await CommunityTranslationFetcher.shared.prefetchAll(
-			languageCode: languageCode,
-			pages: orderedPages
-		)
-		if communityCount > 0 {
-			Logger.docs.info("DocTranslationService: Pre-loaded \(communityCount, privacy: .public) community translations")
-		}
 
 		let minStepDuration: ContinuousClock.Duration = .milliseconds(150)
 
@@ -468,11 +405,9 @@ actor DocTranslationService {
 			}
 		}
 
-		// Phase 2: nav labels — community fetch + chrome strings (no per-item delay),
+		// Phase 2: nav labels — chrome strings (no per-item delay),
 		// then per-page with 150 ms minimum so the phase is visible for ~4 s at 27 pages
 		if !Task.isCancelled {
-			await CommunityTranslationFetcher.shared.fetchNavLabels(languageCode: languageCode)
-			await CommunityTranslationFetcher.shared.fetchSearchIndex(languageCode: languageCode)
 			let chromeStrings = ["Help & Documentation", "Search docs"] + DocSection.allCases.map(\.displayName)
 			for source in chromeStrings {
 				guard !Task.isCancelled else { break }
@@ -525,31 +460,6 @@ actor DocTranslationService {
 			Logger.docs.info("DocTranslationService: Generated search index for \(languageCode, privacy: .public) — \(searchEntries.count, privacy: .public) entries")
 		}
 
-		// Auto-upload translations after all pages are cached
-		if !Task.isCancelled, participateInDistributedTranslations {
-			updateProgress(.translating(completed: 0, total: uploadTotal, description: "Uploading"))
-			let result = await DocsTranslationUploader.shared.uploadIfNeeded(
-				languageCode: languageCode,
-				pages: allPages,
-				onProgress: { [self] fileName, completed, total in
-					await self.updateProgress(.translating(completed: completed, total: total, description: "Uploading \(fileName)"))
-				}
-			)
-			switch result {
-			case .uploaded(let count):
-				updateProgress(.translating(completed: uploadTotal, total: uploadTotal, description: "Uploaded \(count) files"))
-			case .alreadyExists:
-				updateProgress(.translating(completed: uploadTotal, total: uploadTotal, description: "Already shared"))
-			case .noToken:
-				updateProgress(.translating(completed: uploadTotal, total: uploadTotal, description: "No upload token"))
-			}
-			let stepStart = ContinuousClock.now
-			let elapsed = ContinuousClock.now - stepStart
-			if elapsed < minStepDuration {
-				try? await Task.sleep(for: minStepDuration - elapsed)
-			}
-		}
-
 		NotificationCenter.default.post(name: Self.navLabelsDidFinishNotification, object: nil)
 		updateProgress(.finished)
 		}
@@ -562,10 +472,6 @@ actor DocTranslationService {
 	/// Translate navigation labels and UI chrome strings.
 	/// Called after all page translations are complete.
 	private func translateNavLabels(languageCode: String, pages: [DocPage]) async {
-		// Try to fetch community nav labels and search index first
-		await CommunityTranslationFetcher.shared.fetchNavLabels(languageCode: languageCode)
-		await CommunityTranslationFetcher.shared.fetchSearchIndex(languageCode: languageCode)
-
 		// Translate all nav chrome strings
 		let chromeStrings = ["Help & Documentation", "Search docs"] + DocSection.allCases.map(\.displayName)
 		for source in chromeStrings {
@@ -747,8 +653,8 @@ actor DocTranslationService {
 	/// Whether a real translation backend can produce a translation to `targetLanguage`.
 	///
 	/// When no backend is available, per-segment translation silently returns the English source,
-	/// which would otherwise be cached and even uploaded to the community repo as a bogus
-	/// "translation" (this is exactly how `es/2.7.13` ended up as 100% English). Callers MUST bail
+	/// which would otherwise be cached as a bogus "translation" (this is exactly how upstream's
+	/// `es/2.7.13` ended up as 100% English). Callers MUST bail
 	/// before producing any output unless the result is `.available`. `.needsLanguagePack` means
 	/// Apple Translation supports the language but the on-device pack isn't installed yet — the UI
 	/// can offer to download it.

@@ -64,6 +64,13 @@ struct BackupRowView: View {
 					.accessibilityLabel(identityDescription)
 				}
 
+				// Restored only from here, never by a switch, so it says so.
+				if entry.keptAside == true {
+					Text("Kept copy, restored only from here")
+						.font(.caption)
+						.foregroundColor(.secondary)
+				}
+
 				// One string rather than date and time as separate views, which wrapped mid-line.
 				Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened))
 					.font(.caption)

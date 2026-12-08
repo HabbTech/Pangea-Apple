@@ -327,7 +327,7 @@ struct RouterTests {
 	@Test func popToRootSettings() async {
 		let router = await Router()
 		let url = URL(string: "meshtastic:///settings/about")!
-		await router.route(url: url)
+		await router.route(url: url, expertMode: false)
 		await router.popToRoot(tab: .settings)
 		let pathCount = await router.settingsPath.count
 		#expect(pathCount == 0)
@@ -347,7 +347,7 @@ struct RouterTests {
 	@Test func settingsPathDrivesNavigation() async throws {
 		let router = await Router()
 		let url = try #require(URL(string: "meshtastic:///settings/lora"))
-		await router.route(url: url)
+		await router.route(url: url, expertMode: true)
 		let path = await router.settingsPath
 		#expect(path == [.lora])
 	}
@@ -405,7 +405,9 @@ struct RouterTests {
 	) async throws {
 		let router = await Router()
 		let url = try #require(URL(string: urlString))
-		await router.route(url: url)
+		// Expert Mode on a developer build, where every settings link opens (the rest:
+		// RouterSettingsGateTests).
+		await router.route(url: url, expertMode: true, developerBuild: true)
 		let state = await router.navigationState
 		#expect(state == destination)
 	}

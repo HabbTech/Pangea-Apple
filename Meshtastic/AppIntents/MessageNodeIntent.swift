@@ -10,6 +10,9 @@ import AppIntents
 
 struct MessageNodeIntent: AppIntent {
 	static var title: LocalizedStringResource = "Send a Direct Message"
+	// Allowed from a locked phone on purpose, as with Messages, so Siri and CarPlay
+	// can send. It only sends a message; nothing on the radio changes.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
 	static var description: IntentDescription = "Send a message to a certain meshtastic node"
 

@@ -265,7 +265,7 @@ struct NodeList: View {
 							try await accessoryManager.removeNode(node: node, connectedNodeNum: accessoryManager.activeDeviceNum ?? -1)
 						} catch {
 							let nodeName = node.user?.longName ?? "Unknown"
-							Logger.data.error("Failed to delete node \(nodeName, privacy: .public)")
+							Logger.data.error("Failed to delete node \(nodeName, privacy: .private)")
 						}
 					}
 				}

@@ -361,9 +361,9 @@ extension MeshPackets {
 
 		let details = nodeInfoLogDetails(from: packet)
 		if overTheMesh {
-			Logger.mesh.info("📟 [Node Info] packet received from \(packet.from.toHex(), privacy: .public)\(details, privacy: .public)")
+			Logger.mesh.info("📟 [Node Info] packet received from \(packet.from.toHex(), privacy: .public)\(details, privacy: .private)")
 		} else {
-			Logger.data.info("📟 [Node Info] packet received from \(packet.from.toHex(), privacy: .public)\(details, privacy: .public)")
+			Logger.data.info("📟 [Node Info] packet received from \(packet.from.toHex(), privacy: .public)\(details, privacy: .private)")
 		}
 
 		guard packet.from > 0 else { return }
@@ -398,9 +398,10 @@ extension MeshPackets {
 				if packet.to == Constants.maximumNodeNum || packet.to == UserDefaults.preferredPeripheralNum {
 					newNode.channel = Int32(truncatingIfNeeded: packet.channel)
 				}
-				if let nodeInfoMessage = try? NodeInfo(serializedBytes: packet.decoded.payload) {
-					newNode.favorite = nodeInfoMessage.isFavorite
-					// Derive the "Signed node" shield from the radio-verified transport signature
+				// A NODEINFO payload never sets favorite: that flag is the user's own choice (or the
+				// caller's `favorite`), and a packet off the mesh must not be able to pin a node.
+				if (try? NodeInfo(serializedBytes: packet.decoded.payload)) != nil {
+					// Derive the "Signed messages" shield from the radio-verified transport signature
 					// (MeshPacket.xeddsa_signed, set by the local radio only after it cryptographically
 					// verifies this packet's XEdDSA signature) — NOT from the NodeInfo payload's
 					// has_xeddsa_signed bit, which is attacker-controlled over the mesh and would let a
@@ -524,10 +525,25 @@ extension MeshPackets {
 					fetchedNode[0].channel = Int32(truncatingIfNeeded: packet.channel)
 				}
 				
-				if let nodeInfoMessage = try? NodeInfo(serializedBytes: packet.decoded.payload) {
+				// A NODEINFO with no key, or a different one, for a node whose key we hold can't be from
+				// that node's radio, so the stored names stay; a different key still raises the
+				// key-mismatch warning below. A matching key proves nothing (the key is public), so an
+				// unsigned NODEINFO can still change the radio name, and the radio's own NodeDB takes it
+				// anyway. What Pangea shows first for a person, their nickname or Pangea card, never comes
+				// from NODEINFO. Local writes (a contact import) are not mesh input.
+				// So the radio name is display-only: it can arrive unsigned even from a node the radio has
+				// seen signing, and the node's "Signed messages" row says nothing about it.
+				let storedKey = fetchedNode[0].user?.publicKey ?? Data()
+				let keepsStoredIdentity = { (inboundKey: Data) -> Bool in
+					overTheMesh && !storedKey.isEmpty && inboundKey != storedKey
+				}
 
-					fetchedNode[0].favorite = nodeInfoMessage.isFavorite
-					// Latch the "Signed node" shield from the radio-verified transport signature
+				// The payload is a User. A crafted one can also decode as a NodeInfo, so that reading
+				// only counts when its node number is the sender's, and it never sets favorite.
+				if let nodeInfoMessage = try? NodeInfo(serializedBytes: packet.decoded.payload),
+				   nodeInfoMessage.num == packet.from {
+
+					// Latch the "Signed messages" shield from the radio-verified transport signature
 					// (MeshPacket.xeddsa_signed), NOT the attacker-controllable NodeInfo payload bit —
 					// otherwise a spoofed NODEINFO could forge the verified shield for any node. Latching
 					// means one verified signed broadcast persists even if a later packet omits the bit.
@@ -542,27 +558,31 @@ extension MeshPackets {
 						telemetry.nodeTelemetry = fetchedNode[0]
 					}
 					if nodeInfoMessage.hasUser {
-						fetchedNode[0].user?.userId = nodeInfoMessage.num.toHex()
-						fetchedNode[0].user?.num = Int64(nodeInfoMessage.num)
-						fetchedNode[0].user?.longName = nodeInfoMessage.user.longName
-						fetchedNode[0].user?.shortName = nodeInfoMessage.user.shortName
-						fetchedNode[0].user?.role = Int32(nodeInfoMessage.user.role.rawValue)
-						fetchedNode[0].user?.hwModel = String(describing: nodeInfoMessage.user.hwModel).uppercased()
-						fetchedNode[0].user?.hwModelId = Int32(nodeInfoMessage.user.hwModel.rawValue)
-						/// For nodes that have the optional isUnmessagable boolean use that, otherwise excluded roles that are unmessagable by default
-						if nodeInfoMessage.user.hasIsUnmessagable {
-							fetchedNode[0].user?.unmessagable = nodeInfoMessage.user.isUnmessagable
+						if keepsStoredIdentity(nodeInfoMessage.user.publicKey) {
+							Logger.data.warning("🔐 [Node Info] Keeping the stored name for \(packet.from.toHex(), privacy: .public); the packet does not carry the key on file")
 						} else {
-							let roles = [-1, 2, 4, 5, 6, 7, 10, 11]
-							let containsRole = roles.contains(Int(fetchedNode[0].user?.role ?? -1))
-							if containsRole {
-								fetchedNode[0].user?.unmessagable = true
+							fetchedNode[0].user?.userId = packet.from.toHex()
+							fetchedNode[0].user?.num = Int64(packet.from)
+							fetchedNode[0].user?.longName = nodeInfoMessage.user.longName
+							fetchedNode[0].user?.shortName = nodeInfoMessage.user.shortName
+							fetchedNode[0].user?.role = Int32(nodeInfoMessage.user.role.rawValue)
+							fetchedNode[0].user?.hwModel = String(describing: nodeInfoMessage.user.hwModel).uppercased()
+							fetchedNode[0].user?.hwModelId = Int32(nodeInfoMessage.user.hwModel.rawValue)
+							/// For nodes that have the optional isUnmessagable boolean use that, otherwise excluded roles that are unmessagable by default
+							if nodeInfoMessage.user.hasIsUnmessagable {
+								fetchedNode[0].user?.unmessagable = nodeInfoMessage.user.isUnmessagable
 							} else {
-								fetchedNode[0].user?.unmessagable = false
+								let roles = [-1, 2, 4, 5, 6, 7, 10, 11]
+								let containsRole = roles.contains(Int(fetchedNode[0].user?.role ?? -1))
+								if containsRole {
+									fetchedNode[0].user?.unmessagable = true
+								} else {
+									fetchedNode[0].user?.unmessagable = false
+								}
 							}
 						}
 						// Security (finding H1): first-wins on the public key. See `applyInboundPublicKey`.
-						fetchedNode[0].user?.applyInboundPublicKey(nodeInfoMessage.user.publicKey, nodeNum: Int64(nodeInfoMessage.num))
+						fetchedNode[0].user?.applyInboundPublicKey(nodeInfoMessage.user.publicKey, nodeNum: Int64(packet.from))
 						if let user = fetchedNode.first?.user {
 							let fetchHwModel2 = Int64(user.hwModelId)
 							let hwDescriptor2 = FetchDescriptor<DeviceHardwareEntity>(
@@ -582,19 +602,23 @@ extension MeshPackets {
 						let newUser = findOrCreateUser(num: Int64(truncatingIfNeeded: packet.from), context: modelContext)
 						fetchedNode[0].user = newUser
 					}
-					fetchedNode[0].user?.userId = packet.from.toHex()
-					fetchedNode[0].user?.num = Int64(packet.from)
-					fetchedNode[0].user?.longName = userMessage.longName
-					fetchedNode[0].user?.shortName = userMessage.shortName
-					fetchedNode[0].user?.role = Int32(userMessage.role.rawValue)
-					fetchedNode[0].user?.hwModel = String(describing: userMessage.hwModel).uppercased()
-					fetchedNode[0].user?.hwModelId = Int32(userMessage.hwModel.rawValue)
-					if userMessage.hasIsUnmessagable {
-						fetchedNode[0].user?.unmessagable = userMessage.isUnmessagable
+					if keepsStoredIdentity(userMessage.publicKey) {
+						Logger.data.warning("🔐 [Node Info] Keeping the stored name for \(packet.from.toHex(), privacy: .public); the packet does not carry the key on file")
 					} else {
-						let roles = [-1, 2, 4, 5, 6, 7, 10, 11]
-						let containsRole = roles.contains(Int(fetchedNode[0].user?.role ?? -1))
-						fetchedNode[0].user?.unmessagable = containsRole
+						fetchedNode[0].user?.userId = packet.from.toHex()
+						fetchedNode[0].user?.num = Int64(packet.from)
+						fetchedNode[0].user?.longName = userMessage.longName
+						fetchedNode[0].user?.shortName = userMessage.shortName
+						fetchedNode[0].user?.role = Int32(userMessage.role.rawValue)
+						fetchedNode[0].user?.hwModel = String(describing: userMessage.hwModel).uppercased()
+						fetchedNode[0].user?.hwModelId = Int32(userMessage.hwModel.rawValue)
+						if userMessage.hasIsUnmessagable {
+							fetchedNode[0].user?.unmessagable = userMessage.isUnmessagable
+						} else {
+							let roles = [-1, 2, 4, 5, 6, 7, 10, 11]
+							let containsRole = roles.contains(Int(fetchedNode[0].user?.role ?? -1))
+							fetchedNode[0].user?.unmessagable = containsRole
+						}
 					}
 					if acceptsKeyReplacement {
 						// A confirmed import: the sheet showed the key differs and the person said to
@@ -646,7 +670,7 @@ extension MeshPackets {
 
 	func upsertPositionPacket (packet: MeshPacket) {
 
-		Logger.mesh.info("📍 [Position] packet received from \(packet.from.toHex(), privacy: .public)\(self.positionLogDetails(from: packet), privacy: .public)")
+		Logger.mesh.info("📍 [Position] packet received from \(packet.from.toHex(), privacy: .public)\(self.positionLogDetails(from: packet), privacy: .private)")
 		
 		let fetchNum = Int64(packet.from)
 			var fetchNodePositionRequest = FetchDescriptor<NodeInfoEntity>(predicate: #Predicate<NodeInfoEntity> { $0.num == fetchNum })
@@ -810,7 +834,7 @@ extension MeshPackets {
 					fetchedNode[0].bluetoothConfig?.mode = Int32(config.mode.rawValue)
 					fetchedNode[0].bluetoothConfig?.fixedPin = Int32(truncatingIfNeeded: config.fixedPin)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -862,7 +886,7 @@ extension MeshPackets {
 					fetchedNode[0].deviceConfig?.isManaged = config.isManaged
 					fetchedNode[0].deviceConfig?.tzdef = config.tzdef
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -915,7 +939,7 @@ extension MeshPackets {
 					fetchedNode[0].displayConfig?.headingBold = config.headingBold
 					fetchedNode[0].displayConfig?.use12HClock = config.use12HClock
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -935,7 +959,9 @@ extension MeshPackets {
 		
 		let logString = String.localizedStringWithFormat("LoRa config received: %@".localized, nodeNum.toHex())
 		Logger.data.info("📻 \(logString, privacy: .public)")
-		
+		// Pangea: LoRaConfigEntity has no field for it; LoRa writes put it back (see saveLoRaConfig).
+		RadioAmplifierModes.remember(config.femLnaMode, for: nodeNum)
+
 		let fetchNum = nodeNum
 			var fetchNodeInfoRequest = FetchDescriptor<NodeInfoEntity>(predicate: #Predicate<NodeInfoEntity> { $0.num == fetchNum })
 			fetchNodeInfoRequest.fetchLimit = 1
@@ -985,7 +1011,7 @@ extension MeshPackets {
 					fetchedNode[0].loRaConfig?.okToMqtt = config.configOkToMqtt
 					fetchedNode[0].loRaConfig?.sx126xRxBoostedGain = config.sx126XRxBoostedGain
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1017,7 +1043,7 @@ extension MeshPackets {
 					modelContext.insert(newNetworkConfig)
 					newNetworkConfig.wifiEnabled = config.wifiEnabled
 					newNetworkConfig.wifiSsid = config.wifiSsid
-					newNetworkConfig.wifiPsk = config.wifiPsk
+					newNetworkConfig.setRadioWifiPassword(config.wifiPsk, nodeNum: fetchNum)
 					newNetworkConfig.ntpServer = config.ntpServer
 					newNetworkConfig.ethEnabled = config.ethEnabled
 					newNetworkConfig.enabledProtocols = Int32(truncatingIfNeeded: config.enabledProtocols)
@@ -1032,7 +1058,7 @@ extension MeshPackets {
 					fetchedNode[0].networkConfig?.ethEnabled = config.ethEnabled
 					fetchedNode[0].networkConfig?.wifiEnabled = config.wifiEnabled
 					fetchedNode[0].networkConfig?.wifiSsid = config.wifiSsid
-					fetchedNode[0].networkConfig?.wifiPsk = config.wifiPsk
+					fetchedNode[0].networkConfig?.setRadioWifiPassword(config.wifiPsk, nodeNum: fetchNum)
 					fetchedNode[0].networkConfig?.ntpServer = config.ntpServer
 					fetchedNode[0].networkConfig?.enabledProtocols = Int32(truncatingIfNeeded: config.enabledProtocols)
 					fetchedNode[0].networkConfig?.addressMode = Int32(config.addressMode.rawValue)
@@ -1042,7 +1068,7 @@ extension MeshPackets {
 					fetchedNode[0].networkConfig?.subnet = Int32(bitPattern: config.ipv4Config.subnet)
 					fetchedNode[0].networkConfig?.dns = Int32(bitPattern: config.ipv4Config.dns)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1101,7 +1127,7 @@ extension MeshPackets {
 					fetchedNode[0].positionConfig?.gpsUpdateInterval = Int32(truncatingIfNeeded: config.gpsUpdateInterval)
 					fetchedNode[0].positionConfig?.positionFlags = Int32(truncatingIfNeeded: config.positionFlags)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1147,7 +1173,7 @@ extension MeshPackets {
 					fetchedNode[0].powerConfig?.onBatteryShutdownAfterSecs = Int32(truncatingIfNeeded: config.onBatteryShutdownAfterSecs)
 					fetchedNode[0].powerConfig?.waitBluetoothSecs = Int32(truncatingIfNeeded: config.waitBluetoothSecs)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1188,7 +1214,8 @@ extension MeshPackets {
 					let newSecurityConfig = SecurityConfigEntity()
 					modelContext.insert(newSecurityConfig)
 					newSecurityConfig.publicKey = config.publicKey
-					newSecurityConfig.privateKey = config.privateKey
+					// Kept in the Keychain, not the store (see RadioSecretStore).
+					newSecurityConfig.setRadioPrivateKey(config.privateKey, nodeNum: fetchNum)
 					applyAdminKeys(config.adminKey, to: newSecurityConfig)
 					newSecurityConfig.isManaged = config.isManaged
 					newSecurityConfig.serialEnabled = config.serialEnabled
@@ -1198,7 +1225,7 @@ extension MeshPackets {
 					fetchedNode[0].securityConfig = newSecurityConfig
 } else if let securityConfig = fetchedNode[0].securityConfig {
 					securityConfig.publicKey = config.publicKey
-					securityConfig.privateKey = config.privateKey
+					securityConfig.setRadioPrivateKey(config.privateKey, nodeNum: fetchNum)
 					applyAdminKeys(config.adminKey, to: securityConfig)
 					securityConfig.isManaged = config.isManaged
 					securityConfig.serialEnabled = config.serialEnabled
@@ -1206,7 +1233,7 @@ extension MeshPackets {
 					securityConfig.adminChannelEnabled = config.adminChannelEnabled
 					securityConfig.packetSignaturePolicy = Int32(config.packetSignaturePolicy.rawValue)
 				}
-				if sessionPasskey?.count != 0 {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1252,7 +1279,7 @@ extension MeshPackets {
 					fetchedNode[0].audioConfig?.i2sDin = Int32(truncatingIfNeeded: config.i2SDin)
 					fetchedNode[0].audioConfig?.i2sSck = Int32(truncatingIfNeeded: config.i2SSck)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1290,7 +1317,7 @@ extension MeshPackets {
 				fetchedNode[0].ambientLightingConfig?.red = Int32(truncatingIfNeeded: config.red)
 				fetchedNode[0].ambientLightingConfig?.green = Int32(truncatingIfNeeded: config.green)
 				fetchedNode[0].ambientLightingConfig?.blue = Int32(truncatingIfNeeded: config.blue)
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1345,7 +1372,7 @@ extension MeshPackets {
 					fetchedNode[0].cannedMessageConfig?.inputbrokerEventCcw = Int32(config.inputbrokerEventCcw.rawValue)
 					fetchedNode[0].cannedMessageConfig?.inputbrokerEventPress = Int32(config.inputbrokerEventPress.rawValue)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1394,7 +1421,7 @@ extension MeshPackets {
 					fetchedNode[0].detectionSensorConfig?.minimumBroadcastSecs = Int32(truncatingIfNeeded: config.minimumBroadcastSecs)
 					fetchedNode[0].detectionSensorConfig?.stateBroadcastSecs = Int32(truncatingIfNeeded: config.stateBroadcastSecs)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1453,7 +1480,7 @@ extension MeshPackets {
 					return newTarget
 				}
 
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1519,7 +1546,7 @@ extension MeshPackets {
 					fetchedNode[0].externalNotificationConfig?.nagTimeout = Int32(truncatingIfNeeded: config.nagTimeout)
 					fetchedNode[0].externalNotificationConfig?.useI2SAsBuzzer = config.useI2SAsBuzzer
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1557,7 +1584,7 @@ extension MeshPackets {
 					fetchedNode[0].neighborInfoConfig?.updateInterval = Int32(truncatingIfNeeded: config.updateInterval)
 					fetchedNode[0].neighborInfoConfig?.transmitOverLora = config.transmitOverLora
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1598,7 +1625,7 @@ extension MeshPackets {
 					fetchedNode[0].paxCounterConfig?.wifiThreshold = config.wifiThreshold
 					fetchedNode[0].paxCounterConfig?.bleThreshold = config.bleThreshold
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1614,7 +1641,8 @@ extension MeshPackets {
 	}
 
 	func upsertRtttlConfigPacket(ringtone: String, nodeNum: Int64, sessionPasskey: Data? = Data()) {
-		
+		let ringtone = Self.clampedRingtone(ringtone)
+
 		let logString = String.localizedStringWithFormat("RTTTL Ringtone config received: %@".localized, String(nodeNum))
 		Logger.data.info("⛰️ \(logString, privacy: .public)")
 		
@@ -1633,7 +1661,7 @@ extension MeshPackets {
 				} else {
 					fetchedNode[0].rtttlConfig?.ringtone = ringtone
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1646,6 +1674,21 @@ extension MeshPackets {
 			let nsError = error as NSError
 			Logger.data.error("💥 [RtttlConfigEntity] Fetching node for core data failed: \(nsError, privacy: .public)")
 		}
+	}
+
+	/// Firmware stores at most 230 bytes of ringtone. Longer text is cut at a character
+	/// boundary, the same way the ringtone editor trims it.
+	nonisolated static func clampedRingtone(_ ringtone: String, maxBytes: Int = 230) -> String {
+		guard ringtone.utf8.count > maxBytes else { return ringtone }
+		var clamped = ""
+		var bytes = 0
+		for character in ringtone {
+			let size = character.utf8.count
+			if bytes + size > maxBytes { break }
+			clamped.append(character)
+			bytes += size
+		}
+		return clamped
 	}
 
 	func upsertMqttModuleConfigPacket(config: ModuleConfig.MQTTConfig, nodeNum: Int64, sessionPasskey: Data? = Data()) {
@@ -1667,7 +1710,7 @@ extension MeshPackets {
 					newMQTTConfig.proxyToClientEnabled = config.proxyToClientEnabled
 					newMQTTConfig.address = config.address
 					newMQTTConfig.username = config.username
-					newMQTTConfig.password = config.password
+					newMQTTConfig.setRadioMqttPassword(config.password, nodeNum: fetchNum)
 					newMQTTConfig.root = config.root
 					newMQTTConfig.encryptionEnabled = config.encryptionEnabled
 					newMQTTConfig.jsonEnabled = config.jsonEnabled
@@ -1682,7 +1725,7 @@ extension MeshPackets {
 					fetchedNode[0].mqttConfig?.proxyToClientEnabled = config.proxyToClientEnabled
 					fetchedNode[0].mqttConfig?.address = config.address
 					fetchedNode[0].mqttConfig?.username = config.username
-					fetchedNode[0].mqttConfig?.password = config.password
+					fetchedNode[0].mqttConfig?.setRadioMqttPassword(config.password, nodeNum: fetchNum)
 					fetchedNode[0].mqttConfig?.root = config.root
 					fetchedNode[0].mqttConfig?.encryptionEnabled = config.encryptionEnabled
 					fetchedNode[0].mqttConfig?.jsonEnabled = config.jsonEnabled
@@ -1692,7 +1735,7 @@ extension MeshPackets {
 					fetchedNode[0].mqttConfig?.mapPositionPrecision = Int32(truncatingIfNeeded: config.mapReportSettings.positionPrecision)
 					fetchedNode[0].mqttConfig?.mapPublishIntervalSecs = Int32(truncatingIfNeeded: config.mapReportSettings.publishIntervalSecs)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1731,7 +1774,7 @@ extension MeshPackets {
 					fetchedNode[0].rangeTestConfig?.enabled = config.enabled
 					fetchedNode[0].rangeTestConfig?.save = config.save
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1778,7 +1821,7 @@ extension MeshPackets {
 					fetchedNode[0].serialConfig?.timeout = Int32(truncatingIfNeeded: config.timeout)
 					fetchedNode[0].serialConfig?.mode = Int32(config.mode.rawValue)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1817,7 +1860,7 @@ extension MeshPackets {
 				// status too — displays prefer the live field and would otherwise show the
 				// old status until the next broadcast arrives.
 				fetchedNode[0].nodeStatus = config.nodeStatus.isEmpty ? nil : config.nodeStatus
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1895,7 +1938,7 @@ extension MeshPackets {
 					// reflected after the first sync and the device-profile export keeps writing the old value.
 					fetchedNode[0].storeForwardConfig?.isRouter = config.isServer
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1950,7 +1993,7 @@ extension MeshPackets {
 					fetchedNode[0].telemetryConfig?.powerUpdateInterval = Int32(truncatingIfNeeded: config.powerUpdateInterval)
 					fetchedNode[0].telemetryConfig?.powerScreenEnabled = config.powerScreenEnabled
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -1988,7 +2031,7 @@ extension MeshPackets {
 					fetchedNode[0].takConfig?.team = Int32(config.team.rawValue)
 					fetchedNode[0].takConfig?.role = Int32(config.role.rawValue)
 				}
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}
@@ -2042,7 +2085,7 @@ extension MeshPackets {
 				entity.rateLimitMaxPackets = Int32(truncatingIfNeeded: config.rateLimitMaxPackets)
 				entity.dropUnknownEnabled = dropUnknown
 				entity.unknownPacketThreshold = Int32(truncatingIfNeeded: config.unknownPacketThreshold)
-				if sessionPasskey != nil {
+				if let sessionPasskey, !sessionPasskey.isEmpty {
 					fetchedNode[0].sessionPasskey = sessionPasskey
 					fetchedNode[0].sessionExpiration = Date().addingTimeInterval(300)
 				}

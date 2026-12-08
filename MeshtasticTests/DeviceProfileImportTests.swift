@@ -505,10 +505,14 @@ struct DeviceProfileImportTests {
 
 	// MARK: - Security merge (partial import — the "keys" half)
 
+	/// The node's own keys, 32 bytes as a radio has them.
+	private let basePrivateKey = Data(repeating: 0xAA, count: 32)
+	private let basePublicKey = Data(repeating: 0xCC, count: 32)
+
 	private func baseSecurity() -> Config.SecurityConfig {
 		var base = Config.SecurityConfig()
-		base.privateKey = Data([0xAA, 0xBB])
-		base.publicKey = Data([0xCC, 0xDD])
+		base.privateKey = basePrivateKey
+		base.publicKey = basePublicKey
 		base.adminKey = [Data([0x01]), Data([0x02])]
 		return base
 	}
@@ -520,8 +524,8 @@ struct DeviceProfileImportTests {
 		profile.adminChannelEnabled = true
 
 		let merged = DeviceProfileImportPlan.securityConfig(from: profile, base: baseSecurity())
-		#expect(merged.privateKey == Data([0xAA, 0xBB]))   // preserved
-		#expect(merged.publicKey == Data([0xCC, 0xDD]))    // preserved
+		#expect(merged.privateKey == basePrivateKey)   // preserved
+		#expect(merged.publicKey == basePublicKey)    // preserved
 		#expect(merged.adminKey == [Data([0x01]), Data([0x02])])  // preserved
 		#expect(merged.isManaged)                           // taken from the profile
 		#expect(merged.adminChannelEnabled)                // taken from the profile
@@ -547,7 +551,7 @@ struct DeviceProfileImportTests {
 
 		let merged = DeviceProfileImportPlan.securityConfig(from: profile, base: baseSecurity())
 		#expect(merged.publicKey == Data([0x22]))          // taken from profile
-		#expect(merged.privateKey == Data([0xAA, 0xBB]))   // preserved
+		#expect(merged.privateKey == basePrivateKey)   // preserved
 		#expect(merged.adminKey == [Data([0x01]), Data([0x02])])  // preserved
 	}
 
@@ -576,8 +580,8 @@ struct DeviceProfileImportTests {
 			Issue.record("security item did not carry a .securityConfig payload")
 			return
 		}
-		#expect(applied.privateKey == Data([0xAA, 0xBB]))   // node identity preserved
-		#expect(applied.publicKey == Data([0xCC, 0xDD]))
+		#expect(applied.privateKey == basePrivateKey)   // node identity preserved
+		#expect(applied.publicKey == basePublicKey)
 		#expect(applied.isManaged)                           // flag from the profile applied
 		#expect(item.summary == "Admin access & flags (keeps this node's keys)")
 	}
@@ -585,8 +589,8 @@ struct DeviceProfileImportTests {
 	@Test("A profile that carries keys keeps the identity-rewrite summary")
 	func securityItemRewriteSummaryWhenKeysPresent() throws {
 		var security = Config.SecurityConfig()
-		security.privateKey = Data([0x11])
-		security.publicKey = Data([0x22])
+		security.privateKey = Data(repeating: 0x11, count: 32)
+		security.publicKey = Data(repeating: 0x22, count: 32)
 		var config = LocalConfig()
 		config.security = security
 		var profile = DeviceProfile()
@@ -595,6 +599,45 @@ struct DeviceProfileImportTests {
 		let plan = try DeviceProfileImportPlan(profile: profile, currentUser: nil, currentSecurity: baseSecurity())
 		let item = try #require(plan.items.first { $0.kind == .securityConfig })
 		#expect(item.summary == "Node identity, keys & admin access")
+		#expect(!plan.securityHeldBack)
+	}
+
+	/// The phone's copy of the node's private key is missing (the Keychain lost it), and a
+	/// profile without keys would send an empty one: the radio would make itself a new key pair.
+	@Test("Without the node's private key, a keyless profile's Security section is held back")
+	func securityHeldBackWithoutThePrivateKey() throws {
+		var missingKey = baseSecurity()
+		missingKey.privateKey = Data()
+		var security = Config.SecurityConfig()
+		security.isManaged = true
+		var config = LocalConfig()
+		config.security = security
+		config.device = Config.DeviceConfig()
+		var profile = DeviceProfile()
+		profile.config = config
+
+		let plan = try DeviceProfileImportPlan(profile: profile, currentUser: nil, currentSecurity: missingKey)
+		#expect(plan.securityHeldBack)
+		#expect(!plan.items.contains { $0.kind == .securityConfig })
+		#expect(plan.items.contains { $0.kind == .deviceConfig }, "the rest is still offered")
+
+		// No security config stored at all, but the node is known to have a key.
+		var user = User()
+		user.publicKey = basePublicKey
+		let noBase = try DeviceProfileImportPlan(profile: profile, currentUser: user, currentSecurity: nil)
+		#expect(noBase.securityHeldBack)
+
+		// A profile with only that section still opens, to say why.
+		var onlySecurity = DeviceProfile()
+		var securityOnly = LocalConfig()
+		securityOnly.security = security
+		onlySecurity.config = securityOnly
+		let alone = try DeviceProfileImportPlan(profile: onlySecurity, currentUser: nil, currentSecurity: missingKey)
+		#expect(alone.items.isEmpty && alone.securityHeldBack)
+
+		// A radio with no keys at all (licensed operation) has nothing to lose.
+		let keyless = try DeviceProfileImportPlan(profile: profile, currentUser: nil, currentSecurity: Config.SecurityConfig())
+		#expect(!keyless.securityHeldBack)
 	}
 
 	// MARK: - Selection filtering

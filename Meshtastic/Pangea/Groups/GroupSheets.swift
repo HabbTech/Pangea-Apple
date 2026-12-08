@@ -266,7 +266,7 @@ struct GroupInviteContent: View {
 		}
 		.sheet(isPresented: $showScanner) {
 			QRScannerSheet { value in
-				if let scanned = PangeaCode.invite(from: value) {
+				if let scanned = PangeaCode.scannedInvite(from: value) {
 					code = scanned.code
 					reach(scanned, fromCode: true)
 				} else {

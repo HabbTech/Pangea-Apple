@@ -180,12 +180,14 @@ struct PangeaCodeTests {
 		#expect(PangeaCode.invite(from: "hello there") == nil)
 	}
 
-	@Test func pairingCodeIsTurnedOffOnceSettingsAreKnown() {
+	@Test func onlyAFixedPairingCodeIsTurnedOff() {
 		let random = Int32(Config.BluetoothConfig.PairingMode.randomPin.rawValue)
 		let fixed = Int32(Config.BluetoothConfig.PairingMode.fixedPin.rawValue)
 		let none = Int32(Config.BluetoothConfig.PairingMode.noPin.rawValue)
-		#expect(RadioAutoConfig.needsCodeTurnedOff(mode: random, expertMode: false))
+		// A radio without a screen, on any fixed code: it can't show it, so it's turned off.
 		#expect(RadioAutoConfig.needsCodeTurnedOff(mode: fixed, expertMode: false))
+		// A radio with a screen shows its own code, which keeps it.
+		#expect(!RadioAutoConfig.needsCodeTurnedOff(mode: random, expertMode: false))
 		#expect(!RadioAutoConfig.needsCodeTurnedOff(mode: none, expertMode: false))
 		// Settings not downloaded yet, or chosen by hand in Expert Mode: left alone.
 		#expect(!RadioAutoConfig.needsCodeTurnedOff(mode: nil, expertMode: false))

@@ -189,7 +189,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pangea %@%%"
+            "value" : " %@%%"
           }
         },
         "it" : {
@@ -207,7 +207,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Pangea %@ %@"
+            "value" : " %@%%"
           }
         },
         "pt-BR" : {
@@ -2888,7 +2888,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "文本大小: %1$@, 使用了 %2$lld 個字節，超過最大允許的 %3$lld 個字節"
+            "value" : "%1$@: %2$lld"
           }
         },
         "zh-Hant-TW" : {
@@ -9498,6 +9498,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Agregar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати"
           }
         }
       }
@@ -27883,16 +27895,22 @@
     },
     "Couldn't add this contact. Check that your node is connected and try again." : {
       "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo agregar este contacto. Verifique que su nodo esté conectado e inténtelo de nuevo."
+          }
+        },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "이 연락처를 추가할 수 없습니다. 노드가 연결되어 있는지 확인한 후 다시 시도하세요."
           }
         },
-        "es" : {
+        "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudo agregar este contacto. Verifique que su nodo esté conectado e inténtelo de nuevo."
+            "value" : "Не вдалося додати цей контакт. Перевірте, чи підключено ваш вузол, і спробуйте ще раз."
           }
         }
       }
@@ -27903,6 +27921,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se pudo importar el mapa sin conexión"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 지도를 가져올 수 없음"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося імпортувати офлайн-мапу"
           }
         }
       }
@@ -35798,77 +35828,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Página de documentación"
-          }
-        }
-      }
-    },
-    "Documentation Translations" : {
-      "comment" : "Settings section",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Dokumentationsübersetzungen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Traducciones de documentación"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Traductions de documentation"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Traduzioni della documentazione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ドキュメント翻訳"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "문서 번역"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Traduções de Documentação"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переклади документації"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "文档翻译"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "資料庫翻譯"
-          }
-        },
-        "zh-Hant-TW" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "文件翻譯"
           }
         }
       }
@@ -87805,6 +87764,18 @@
             "state" : "translated",
             "value" : "No está diseñado para este dispositivo"
           }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기용이 아님"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не для цього пристрою"
+          }
         }
       }
     },
@@ -92159,77 +92130,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Paleta de colores"
-          }
-        }
-      }
-    },
-    "Participate in Distributed Translations" : {
-      "comment" : "Settings control",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Sei Teil der verteilten Übersetzungen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Participa en Traducciones Distribuidas"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Participez aux Traductions Distribuées"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Partecipa alle Traduzioni Distribuite"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "分散翻訳に参加してください"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "분산 번역 참여"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Participe nas Traduções Distribuídas"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Долучитися до розподілених перекладів"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "参与分布式翻译"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "參加分佈式翻譯"
-          }
-        },
-        "zh-Hant-TW" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "參與分散式翻譯"
           }
         }
       }
@@ -100160,16 +100060,22 @@
     "Recommended. Reject unsigned downgrade attempts from nodes known to sign." : {
       "comment" : "Description of the Balanced packet authenticity policy.",
       "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendado. Rechaza mensajes sin firma de nodos que normalmente firman."
+          }
+        },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "권장. 서명 가능한 것으로 알려진 노드의 서명되지 않은 다운그레이드 시도를 거부합니다."
           }
         },
-        "es" : {
+        "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recomendado. Rechaza intentos de bajada de versión no verificados de nodos verificados."
+            "value" : "Рекомендовано. Відхиляє непідписані спроби пониження від вузлів, які, як відомо, підписують повідомлення."
           }
         }
       }
@@ -117218,7 +117124,19 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verificado"
+            "value" : "Firmado"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서명됨"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підписано"
           }
         }
       }
@@ -125399,7 +125317,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "これらの設定は %@ を %@ します。"
+            "value" : "これらの設定は %@"
           }
         },
         "ko" : {
@@ -133163,76 +133081,6 @@
         }
       }
     },
-    "Upload on-device translated documentation to help improve translations for the community. Translated docs are shared anonymously so other users get instant translations without needing on-device models." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Uploade auf dem Gerät übersetzte Dokumente, um die Übersetzungen für die Community zu verbessern. Übersetzte Dokumente werden anonym geteilt, damit andere Benutzer sofort Übersetzungen erhalten, ohne dass auf dem Gerät Modelle erforderlich sind."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Subir la documentacion traducida en el dispositivo para ayudar a mejorar las traducciones para la comunidad. Las documentaciones traducidas se comparten de forma anónima para que otros usuarios obtengan traducciones instantáneas sin necesidad de modelos en el dispositivo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Téléchargez les documents traduits sur le périphérique pour aider à améliorer les traductions pour la communauté. Les documents traduits sont partagés anonymement afin que les autres utilisateurs puissent obtenir des traductions instantanées sans avoir besoin de modèles sur le périphérique."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Carica il documento tradotto sul dispositivo per aiutare a migliorare le traduzioni per la comunità. I documenti tradotti vengono condivisi in anonimato in modo che gli altri utenti possano ottenere traduzioni istantanee senza la necessità di modelli sul dispositivo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "デバイスに翻訳されたドキュメントをアップロードして、コミュニティの翻訳を改善してください。翻訳されたドキュメントは匿名で共有されるため、他のユーザーはデバイスのモデルを必要とせずに即座に翻訳を取得できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기기에서 번역된 문서를 업로드하여 커뮤니티 번역 개선에 기여하세요. 번역된 문서는 익명으로 공유되며, 다른 사용자는 기기 내 모델 없이도 즉시 번역을 이용할 수 있습니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Submeter documentos traduzidos no dispositivo para ajudar a melhorar as traduções para a comunidade. Os documentos traduzidos são compartilhados anonimamente, para que outros usuários obtenham traduções instantâneas sem precisar de modelos no dispositivo."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вивантажуйте документацію, перекладену на пристрої, щоб допомогти покращити переклади для спільноти. Перекладені документи поширюються анонімно, щоб інші користувачі одразу отримували переклади без потреби в моделях на пристрої."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "将本地翻译的文档上传到帮助社区改进翻译。翻译文档会保密分享，以便其他用户即时翻译，无需本地模型。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "將本地化資料上傳至平台，以協助提升社群的本地化支援。本地化資料會被匿名分享，讓其他使用者即時獲得本地化支援，不需要使用本地模型。"
-          }
-        },
-        "zh-Hant-TW" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "將本地化資料上傳至平台，以幫助改善社群的本地化。本地化資料會被匿名分享，讓其他使用者即時獲得本地化資料，不需要使用本地模型。"
-          }
-        }
-      }
-    },
     "Upload Success" : {
       "localizations" : {
         "de" : {
@@ -139684,7 +139532,19 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verificaste la clave de este nodo en persona, intercambiando códigos QR de contacto. Es el nivel de confianza más alto que aparece en la lista. Los nodos con firmware 2.8 o posterior muestran el estado de verificado en lugar de los iconos de candado."
+            "value" : "Verificaste la clave de este nodo en persona, intercambiando códigos QR de contacto. Es el nivel de confianza más alto de la lista. Los nodos con firmware 2.8 o posterior muestran el estado de firma en lugar de los candados."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연락처 QR 코드를 교환하여 이 노드의 키를 직접 확인했습니다. 목록에서 가장 높은 신뢰 수준입니다. 펌웨어 2.8 이상인 노드는 자물쇠 대신 서명 상태를 표시합니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви перевірили ключ цього вузла особисто, обмінявшись QR-кодами контактів. Це найвищий рівень довіри в списку. Вузли з прошивкою 2.8 або новішою показують стан підпису замість замків."
           }
         }
       }
@@ -140731,7 +140591,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Sua região tem um ciclo de serviço de %lld% horas, seu rádio irá parar de enviar pacotes quando atingir o limite de serviço por hora."
+            "value" : "Sua região tem um ciclo de serviço de %lld%% por hora, seu rádio irá parar de enviar pacotes quando atingir o limite de serviço por hora."
           }
         },
         "ru" : {
@@ -142508,7 +142368,27 @@
     },
     "Bridge Pangea positions, nodes, waypoints, and messages to TAK/CoT format" : {
       "comment" : "A description of the Mesh to CoT Converter feature.",
-      "isCommentAutoGenerated" : true
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convierte posiciones, nodos, puntos de ruta y mensajes de Pangea al formato TAK/CoT"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea의 위치, 노드, 웨이포인트, 메시지를 TAK/CoT 형식으로 전달"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Передає позиції, вузли, маршрутні точки й повідомлення Pangea у форматі TAK/CoT"
+          }
+        }
+      }
     },
     "Broadcasts GPS position packets as priority." : {
       "extractionState" : "stale",
@@ -149364,7 +149244,27 @@
     },
     "Pangea -> TAK works, TAK -> Pangea blocked" : {
       "comment" : "A description of the read-only mode feature in TAK Server.",
-      "isCommentAutoGenerated" : true
+      "isCommentAutoGenerated" : true,
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea -> TAK funciona, TAK -> Pangea bloqueado"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea -> TAK 작동, TAK -> Pangea 차단"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea -> TAK працює, TAK -> Pangea заблоковано"
+          }
+        }
+      }
     },
     "Pangea does not collect any personal information. We do anonymously collect usage and crash data to improve the app." : {
       "comment" : "A description of how user data is used by Pangea.",
@@ -153825,6 +153725,12 @@
             "value" : "不明"
           }
         },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알 수 없음"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -153835,6 +153741,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "непознато"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "невідомо"
           }
         },
         "zh-Hant-TW" : {
@@ -154984,6 +154896,18 @@
             "state" : "translated",
             "value" : "Esto añadirá canales a tu radio Pangea conectada. Tu configuración de LoRa no cambiará. ¿Continuar?"
           }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결된 Pangea 라디오에 채널을 추가합니다. LoRa 설정은 바뀌지 않습니다. 계속할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "До підключеної рації Pangea буде додано канали. Налаштування LoRa не зміняться. Продовжити?"
+          }
         }
       }
     },
@@ -154995,6 +154919,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esto REEMPLAZARÁ los canales y la configuración LoRa de tu radio Pangea conectada. ¿Continuar?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결된 Pangea 라디오의 채널과 LoRa 설정을 모두 교체합니다. 계속할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Канали й налаштування LoRa на підключеній рації Pangea буде ЗАМІНЕНО. Продовжити?"
           }
         }
       }
@@ -155065,6 +155001,2895 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "TLS 對於公開的 Pangea MQTT 伺服器是必要的"
+          }
+        }
+      }
+    },
+    "Add %@ as a contact?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Agregar a %@ como contacto?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 님을 연락처에 추가할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати %@ до контактів?"
+          }
+        }
+      }
+    },
+    "Add %@ (%@) as a contact?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Agregar a %1$@ (%2$@) como contacto?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@) 님을 연락처에 추가할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати %1$@ (%2$@) до контактів?"
+          }
+        }
+      }
+    },
+    "Only add them if you got this link from them. Your radio will use it to keep your messages to them private." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añádelo solo si esta persona te dio el enlace. Tu radio lo usará para que tus mensajes a esa persona sean privados."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 링크를 그 사람에게서 직접 받은 경우에만 추가하세요. 라디오가 이 링크로 그 사람에게 보내는 메시지를 비공개로 유지합니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додавайте, лише якщо отримали це посилання саме від цієї людини. Ваша рація використає його, щоб ваші повідомлення до неї залишалися приватними."
+          }
+        }
+      }
+    },
+    "If MQTT is on, shares messages to the internet (MQTT uplink)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si MQTT está activado, comparte mensajes en internet (enlace ascendente MQTT)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MQTT가 켜져 있으면 메시지를 인터넷에 공유합니다 (MQTT 업링크)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо MQTT увімкнено, надсилає повідомлення в інтернет (MQTT uplink)"
+          }
+        }
+      }
+    },
+    "If MQTT is on, receives messages from the internet (MQTT downlink)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si MQTT está activado, recibe mensajes de internet (enlace descendente MQTT)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MQTT가 켜져 있으면 인터넷에서 메시지를 받습니다 (MQTT 다운링크)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо MQTT увімкнено, отримує повідомлення з інтернету (MQTT downlink)"
+          }
+        }
+      }
+    },
+    "Sets location shared on this channel to exact" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparte la ubicación exacta en este canal"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 채널에서 공유하는 위치를 정확한 위치로 설정합니다"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ділиться вашим точним місцезнаходженням у цьому каналі"
+          }
+        }
+      }
+    },
+    "Transmit turned off: your radio will stop sending anything." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transmisión desactivada: tu radio ya no enviará nada."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "송신 꺼짐: 라디오가 아무것도 보내지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Передавання вимкнено: ваша рація нічого не надсилатиме."
+          }
+        }
+      }
+    },
+    "Duty-cycle limit overridden: your radio may transmit more than local rules allow." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Límite de ciclo de trabajo anulado: tu radio puede transmitir más de lo que permiten las normas locales."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "듀티 사이클 제한 무시: 라디오가 현지 규정에서 허용하는 것보다 더 많이 송신할 수 있습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обмеження робочого циклу скасовано: ваша рація може передавати більше, ніж дозволяють місцеві правила."
+          }
+        }
+      }
+    },
+    "Ignores 1 node: your radio will drop everything it sends." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignora 1 nodo: tu radio descartará todo lo que envíe ese nodo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노드 1개 무시: 라디오가 이 노드가 보내는 모든 것을 버립니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ігнорує 1 вузол: ваша рація відкидатиме все, що він надсилає."
+          }
+        }
+      }
+    },
+    "Ignores %lld nodes: your radio will drop everything they send." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignora %lld nodos: tu radio descartará todo lo que envíen."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노드 %lld개 무시: 라디오가 이 노드들이 보내는 모든 것을 버립니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ігнорує вузли (%lld): ваша рація відкидатиме все, що вони надсилають."
+          }
+        }
+      }
+    },
+    "Frequency offset: %@ -> %@. A wrong value can cut your radio off from others." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desfase de frecuencia: %1$@ -> %2$@. Un valor incorrecto puede dejar tu radio sin conexión con las demás."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주파수 오프셋: %1$@ -> %2$@. 값이 잘못되면 라디오가 다른 라디오와 통신하지 못할 수 있습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зсув частоти: %1$@ -> %2$@. Неправильне значення може відрізати вашу рацію від інших."
+          }
+        }
+      }
+    },
+    "Unverified message" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje no verificado"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인되지 않은 메시지"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неперевірене повідомлення"
+          }
+        }
+      }
+    },
+    "Claims to be %@: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dice ser %1$@: %2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@(이)라고 주장함: %2$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Називає себе %1$@: %2$@"
+          }
+        }
+      }
+    },
+    "Not confirmed — sent without encryption" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No confirmado: enviado sin cifrar"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인되지 않음 — 암호화 없이 전송됨"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не підтверджено — надіслано без шифрування"
+          }
+        }
+      }
+    },
+    "This firmware file was not downloaded by Pangea, or it has changed since. Download it again from the firmware list." : {
+      "comment" : "Shown when a firmware file in the app's folder doesn't match what the app downloaded",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea no descargó este archivo de firmware, o ha cambiado desde entonces. Vuelve a descargarlo desde la lista de firmware."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 펌웨어 파일은 Pangea가 다운로드한 것이 아니거나 그 이후 변경되었습니다. 펌웨어 목록에서 다시 다운로드하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей файл прошивки не був завантажений Pangea або відтоді змінився. Завантажте його знову зі списку прошивок."
+          }
+        }
+      }
+    },
+    "Firmware Not Saved" : {
+      "comment" : "Alert title when a UF2 firmware file can't be saved because it doesn't match its download",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Firmware no guardado"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "펌웨어가 저장되지 않음"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прошивку не збережено"
+          }
+        }
+      }
+    },
+    "Not verified. Download it again to install it." : {
+      "comment" : "Under a firmware file in the app's folder that the app has no matching record of downloading",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No verificado. Vuelve a descargarlo para instalarlo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인되지 않았습니다. 설치하려면 다시 다운로드하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не перевірено. Завантажте знову, щоб установити."
+          }
+        }
+      }
+    },
+    "Signed messages" : {
+      "comment" : "Node detail trust row title for a node whose packets the radio verified as signed with its key",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensajes firmados"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서명된 메시지"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підписані повідомлення"
+          }
+        }
+      }
+    },
+    "Its messages are signed with its key. Names can still be changed by others nearby." : {
+      "comment" : "Node detail trust row detail for a signed node; it does not vouch for the node's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sus mensajes están firmados con su clave. Otras personas cercanas aún pueden cambiar los nombres."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 노드의 메시지는 자체 키로 서명됩니다. 이름은 근처의 다른 사람이 여전히 바꿀 수 있습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Його повідомлення підписані його ключем. Імена все ще можуть змінити інші поруч."
+          }
+        }
+      }
+    },
+    "Signed message" : {
+      "comment" : "VoiceOver label for the signing shield on a broadcast message; it does not vouch for the sender's name",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensaje firmado"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서명된 메시지"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підписане повідомлення"
+          }
+        }
+      }
+    },
+    "Signed Messages" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mensajes firmados"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서명된 메시지"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підписані повідомлення"
+          }
+        }
+      }
+    },
+    "The radio checked that this node's messages are signed with its key. Its name can still be changed by others nearby, and you have not verified it in person." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La radio comprobó que los mensajes de este nodo están firmados con su clave. Otras personas cercanas aún pueden cambiar su nombre, y no lo has verificado en persona."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "라디오가 이 노드의 메시지가 자체 키로 서명되었음을 확인했습니다. 이름은 근처의 다른 사람이 여전히 바꿀 수 있으며, 직접 확인하지는 않았습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рація перевірила, що повідомлення цього вузла підписані його ключем. Його ім'я все ще можуть змінити інші поруч, і ви не перевіряли його особисто."
+          }
+        }
+      }
+    },
+    "They might be out of range or have their radio off. Scanning their QR code, or opening a link they sent you outside the mesh, connects instantly, even from far away." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que estén fuera de alcance o tengan la radio apagada. Escanear su código QR, o abrir un enlace que te enviaron fuera de la malla, conecta al instante, incluso desde lejos."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "범위 밖에 있거나 라디오가 꺼져 있을 수 있습니다. 상대의 QR 코드를 스캔하거나 메시 밖에서 받은 링크를 열면 멀리 있어도 바로 연결됩니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Можливо, вони поза зоною досяжності або їхня рація вимкнена. Сканування їхнього QR-коду або відкриття посилання, яке вони надіслали поза мережею, з'єднує миттєво, навіть здалеку."
+          }
+        }
+      }
+    },
+    "Not verified, so it can't be installed. Delete it." : {
+      "comment" : "Under a firmware file in the app's folder that the app didn't download and that has no release build to download instead",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No verificado, así que no se puede instalar. Elimínalo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인되지 않아 설치할 수 없습니다. 삭제하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не перевірено, тому встановити не можна. Видаліть його."
+          }
+        }
+      }
+    },
+    "Firmware file name for this device" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre del archivo de firmware para este dispositivo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기용 펌웨어 파일 이름"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Назва файлу прошивки для цього пристрою"
+          }
+        }
+      }
+    },
+    "Open this link?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Abrir este enlace?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 링크를 열까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити це посилання?"
+          }
+        }
+      }
+    },
+    "Open" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "열기"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити"
+          }
+        }
+      }
+    },
+    "This link goes to %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este enlace lleva a %@."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 링크는 다음 주소로 연결됩니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це посилання веде на %@."
+          }
+        }
+      }
+    },
+    "Add this offline map?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Agregar este mapa sin conexión?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 오프라인 지도를 추가할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати цю офлайн-мапу?"
+          }
+        }
+      }
+    },
+    "Add this map overlay?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Agregar esta capa al mapa?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 지도 오버레이를 추가할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати цей шар на мапу?"
+          }
+        }
+      }
+    },
+    "Add Map" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar mapa"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지도 추가"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати мапу"
+          }
+        }
+      }
+    },
+    "\"%@\" will be saved on this device and shown on the map. Only add maps from people you trust." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" se guardará en este dispositivo y se mostrará en el mapa. Agrega solo mapas de personas de confianza."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" 파일이 이 기기에 저장되고 지도에 표시됩니다. 믿을 수 있는 사람이 보낸 지도만 추가하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» буде збережено на цьому пристрої й показано на мапі. Додавайте лише мапи від людей, яким довіряєте."
+          }
+        }
+      }
+    },
+    "Serial-only mode turned on: your radio will stop sending and receiving over the air." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modo solo serie activado: tu radio dejará de enviar y recibir por el aire."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시리얼 전용 모드 켜짐: 라디오가 무선으로 보내고 받는 것을 멈춥니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнено режим лише послідовного порту: ваша рація перестане надсилати й отримувати в ефірі."
+          }
+        }
+      }
+    },
+    "Amplifier fan turned off: a radio that has one may overheat when sending." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ventilador del amplificador apagado: una radio que lo tenga puede sobrecalentarse al transmitir."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "증폭기 팬 꺼짐: 팬이 있는 라디오는 송신할 때 과열될 수 있습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вентилятор підсилювача вимкнено: рація, яка його має, може перегрітися під час передавання."
+          }
+        }
+      }
+    },
+    "The first time, your phone may ask for a pairing code: enter the number shown on your radio's screen, or 123456 if it doesn't have one. Your phone remembers it, so reconnecting won't ask." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La primera vez, tu teléfono puede pedirte un código de emparejamiento: escribe el número que aparece en la pantalla de tu radio, o 123456 si no tiene pantalla. Tu teléfono lo recuerda, así que no te lo pedirá al volver a conectar."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "처음 연결할 때 휴대폰이 페어링 코드를 물을 수 있습니다. 라디오 화면에 표시된 번호를 입력하고, 화면이 없으면 123456을 입력하세요. 휴대폰이 코드를 기억하므로 다시 연결할 때는 묻지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Першого разу телефон може попросити код сполучення: введіть число з екрана рації або 123456, якщо екрана немає. Телефон його запам’ятає, тож під час повторного підключення не питатиме."
+          }
+        }
+      }
+    },
+    "This phone doesn't have the radio's private key, so the radio would make a new one. Reconnect to the radio and try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este teléfono no tiene la clave privada de la radio, así que la radio crearía una nueva. Vuelve a conectarte a la radio e inténtalo de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰에 라디오의 개인 키가 없어서 라디오가 새 키를 만들게 됩니다. 라디오에 다시 연결한 뒤 다시 시도하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому телефоні немає приватного ключа рації, тож рація створила б новий. Підключіться до рації ще раз і спробуйте знову."
+          }
+        }
+      }
+    },
+    "This file has no private key and this phone doesn't have the radio's, so importing these settings would give the radio a new one. Reconnect to the radio and import again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este archivo no tiene clave privada y este teléfono no tiene la de la radio, así que importar estos ajustes le daría a la radio una nueva. Vuelve a conectarte a la radio e impórtalos de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 파일에 개인 키가 없고 이 휴대폰에도 라디오의 개인 키가 없어서, 이 설정을 가져오면 라디오에 새 키가 생깁니다. 라디오에 다시 연결한 뒤 다시 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цьому файлі немає приватного ключа, а на цьому телефоні немає ключа рації, тож імпорт цих налаштувань дав би рації новий ключ. Підключіться до рації ще раз та імпортуйте знову."
+          }
+        }
+      }
+    },
+    "This phone doesn't have the radio's private key yet. Reconnect to the radio and export again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este teléfono todavía no tiene la clave privada de la radio. Vuelve a conectarte a la radio y exporta de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰에 아직 라디오의 개인 키가 없습니다. 라디오에 다시 연결한 뒤 다시 내보내세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому телефоні ще немає приватного ключа рації. Підключіться до рації ще раз та експортуйте знову."
+          }
+        }
+      }
+    },
+    "Backups can't be made until the phone has been unlocked." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pueden hacer copias de seguridad hasta que se desbloquee el teléfono."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰 잠금을 해제하기 전에는 백업을 만들 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Резервні копії не можна створити, доки телефон не розблоковано."
+          }
+        }
+      }
+    },
+    "Backups can't be read until the phone has been unlocked." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pueden leer las copias de seguridad hasta que se desbloquee el teléfono."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰 잠금을 해제하기 전에는 백업을 읽을 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Резервні копії не можна прочитати, доки телефон не розблоковано."
+          }
+        }
+      }
+    },
+    "TAK is part of Expert Mode. To use it, turn on Expert Mode in Settings → App Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK forma parte de Expert Mode. Para usarlo, activa Expert Mode en Configuración → Ajustes de la App."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK는 Expert Mode의 일부입니다. 사용하려면 설정 → 앱 설정에서 Expert Mode를 켜세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK входить до Expert Mode. Щоб користуватися ним, увімкніть Expert Mode у Параметри → Налаштування застосунку."
+          }
+        }
+      }
+    },
+    "Reset TAK Certificates?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Restablecer los certificados TAK?"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 인증서를 재설정할까요?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скинути сертифікати TAK?"
+          }
+        }
+      }
+    },
+    "Reset" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "재설정"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скинути"
+          }
+        }
+      }
+    },
+    "Pangea makes a new certificate authority, server and client certificate, and removes any certificates you imported. TAK apps set up with an earlier data package can't connect until you give them the new one." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea crea una nueva autoridad de certificación y nuevos certificados de servidor y de cliente, y elimina los certificados que hayas importado. Las apps TAK configuradas con un paquete de datos anterior no podrán conectarse hasta que les des el nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea가 새 인증 기관(CA)과 서버·클라이언트 인증서를 만들고, 가져온 인증서는 모두 삭제합니다. 이전 데이터 패키지로 설정한 TAK 앱은 새 패키지를 넣기 전까지 연결할 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea створить новий центр сертифікації, сертифікати сервера й клієнта та видалить усі імпортовані сертифікати. TAK-застосунки, налаштовані з попереднім пакетом даних, не зможуть підключитися, доки ви не дасте їм новий."
+          }
+        }
+      }
+    },
+    "Pangea Certificates" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificados de Pangea"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea 인증서"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сертифікати Pangea"
+          }
+        }
+      }
+    },
+    "Made on this device %@. Valid until %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creados en este dispositivo el %1$@. Válidos hasta el %2$@."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에서 %1$@에 만들어졌습니다. %2$@까지 유효합니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Створено на цьому пристрої %1$@. Дійсні до %2$@."
+          }
+        }
+      }
+    },
+    "Made on this device the first time the server starts." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se crean en este dispositivo la primera vez que se inicia el servidor."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버를 처음 시작할 때 이 기기에서 만들어집니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Створюються на цьому пристрої під час першого запуску сервера."
+          }
+        }
+      }
+    },
+    "Imported: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importado: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가져옴: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Імпортовано: %@"
+          }
+        }
+      }
+    },
+    "Pangea's, made on this device" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El de Pangea, creado en este dispositivo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea 인증서(이 기기에서 생성)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Від Pangea, створений на цьому пристрої"
+          }
+        }
+      }
+    },
+    "Import Server .p12" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar .p12 de servidor"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버 .p12 가져오기"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Імпортувати .p12 сервера"
+          }
+        }
+      }
+    },
+    "Use Pangea's" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar el de Pangea"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea 인증서 사용"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовувати сертифікат Pangea"
+          }
+        }
+      }
+    },
+    "Accepted Clients" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clientes aceptados"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용된 클라이언트"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволені клієнти"
+          }
+        }
+      }
+    },
+    "TAK apps set up with this device's data package" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apps TAK configuradas con el paquete de datos de este dispositivo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기의 데이터 패키지로 설정한 TAK 앱"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK-застосунки, налаштовані з пакетом даних цього пристрою"
+          }
+        }
+      }
+    },
+    "Only clients signed by these CAs can connect. The client certificate in Pangea's data package no longer works." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo pueden conectarse los clientes firmados por estas CA. El certificado de cliente del paquete de datos de Pangea ya no funciona."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 CA가 서명한 클라이언트만 연결할 수 있습니다. Pangea 데이터 패키지의 클라이언트 인증서는 더 이상 작동하지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підключатися можуть лише клієнти, підписані цими CA. Клієнтський сертифікат у пакеті даних Pangea більше не працює."
+          }
+        }
+      }
+    },
+    "Data packages carry your imported client .p12." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los paquetes de datos incluyen el .p12 de cliente que importaste."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터 패키지에 가져온 클라이언트 .p12가 들어갑니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пакети даних містять імпортований вами клієнтський .p12."
+          }
+        }
+      }
+    },
+    "Import a client .p12 signed by your CA to put in data packages." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importa un .p12 de cliente firmado por tu CA para incluirlo en los paquetes de datos."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터 패키지에 넣을, CA가 서명한 클라이언트 .p12를 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Імпортуйте клієнтський .p12, підписаний вашим CA, щоб додавати його до пакетів даних."
+          }
+        }
+      }
+    },
+    "Import CA .pem" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar .pem de CA"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CA .pem 가져오기"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Імпортувати .pem CA"
+          }
+        }
+      }
+    },
+    "Import Client .p12" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar .p12 de cliente"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클라이언트 .p12 가져오기"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Імпортувати клієнтський .p12"
+          }
+        }
+      }
+    },
+    "Reset TAK Certificates" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer certificados TAK"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 인증서 재설정"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скинути сертифікати TAK"
+          }
+        }
+      }
+    },
+    "These aren't valid yet: the clock was ahead when they were made. Pangea makes new ones when the server next starts, when you open Pangea while it runs, or when you download the data package. Then import the new data package in iTAK." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no son válidos: el reloj iba adelantado cuando se crearon. Pangea crea otros nuevos la próxima vez que se inicie el servidor, cuando abras Pangea mientras está en marcha o cuando descargues el paquete de datos. Después, importa el nuevo paquete de datos en iTAK."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 유효하지 않습니다. 만들 때 시계가 앞서 있었습니다. 서버가 다음에 시작될 때, 서버가 실행 중일 때 Pangea를 열 때, 또는 데이터 패키지를 다운로드할 때 Pangea가 새 인증서를 만듭니다. 그런 다음 새 데이터 패키지를 iTAK에서 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вони ще не дійсні: коли їх створювали, годинник поспішав. Pangea створить нові під час наступного запуску сервера, коли ви відкриєте Pangea під час його роботи або коли завантажите пакет даних. Потім імпортуйте новий пакет даних в iTAK."
+          }
+        }
+      }
+    },
+    "These expire soon. Pangea makes new ones when the server next starts, when you open Pangea while it runs, or when you download the data package. Then import the new data package in iTAK." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caducan pronto. Pangea crea otros nuevos la próxima vez que se inicie el servidor, cuando abras Pangea mientras está en marcha o cuando descargues el paquete de datos. Después, importa el nuevo paquete de datos en iTAK."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "곧 만료됩니다. 서버가 다음에 시작될 때, 서버가 실행 중일 때 Pangea를 열 때, 또는 데이터 패키지를 다운로드할 때 Pangea가 새 인증서를 만듭니다. 그런 다음 새 데이터 패키지를 iTAK에서 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Їхній термін дії скоро закінчиться. Pangea створить нові під час наступного запуску сервера, коли ви відкриєте Pangea під час його роботи або коли завантажите пакет даних. Потім імпортуйте новий пакет даних в iTAK."
+          }
+        }
+      }
+    },
+    "Pangea makes its own certificate authority, server and client certificates on this device. They're kept in this device's keychain and never leave it, except in a data package you save. Only TAK apps set up with that data package can connect. Reset TAK Certificates makes new ones; TAK apps then need the new data package." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea crea en este dispositivo su propia autoridad de certificación y sus certificados de servidor y de cliente. Se guardan en el llavero de este dispositivo y nunca salen de él, salvo en un paquete de datos que guardes. Solo pueden conectarse las apps TAK configuradas con ese paquete de datos. Restablecer certificados TAK crea otros nuevos; después, las apps TAK necesitan el nuevo paquete de datos."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea는 이 기기에서 자체 인증 기관(CA)과 서버·클라이언트 인증서를 만듭니다. 인증서는 이 기기의 키체인에 보관되며, 저장한 데이터 패키지에 담길 때 말고는 기기 밖으로 나가지 않습니다. 그 데이터 패키지로 설정한 TAK 앱만 연결할 수 있습니다. TAK 인증서 재설정을 누르면 새 인증서가 만들어지며, 이후 TAK 앱에는 새 데이터 패키지가 필요합니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea створює на цьому пристрої власний центр сертифікації, сертифікати сервера й клієнта. Вони зберігаються у зв’язці ключів цього пристрою й ніколи його не залишають, хіба що в пакеті даних, який ви збережете. Підключатися можуть лише TAK-застосунки, налаштовані з цим пакетом даних. «Скинути сертифікати TAK» створює нові; після цього TAK-застосункам потрібен новий пакет даних."
+          }
+        }
+      }
+    },
+    "Save the .zip, then import it in iTAK on this device. It points iTAK at 127.0.0.1:8089 and carries the CA, a client certificate and its password. Anyone with the file can connect to this server, so don't send it to anyone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guarda el .zip y luego impórtalo en iTAK en este dispositivo. Indica a iTAK que se conecte a 127.0.0.1:8089 e incluye la CA, un certificado de cliente y su contraseña. Cualquiera que tenga el archivo puede conectarse a este servidor, así que no se lo envíes a nadie."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".zip 파일을 저장한 다음 이 기기의 iTAK에서 가져오세요. 이 파일은 iTAK가 127.0.0.1:8089에 연결하도록 설정하며, CA와 클라이언트 인증서, 그 비밀번호가 들어 있습니다. 이 파일이 있으면 누구나 이 서버에 연결할 수 있으니 아무에게도 보내지 마세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Збережіть .zip, а потім імпортуйте його в iTAK на цьому пристрої. Він спрямовує iTAK на 127.0.0.1:8089 і містить CA, клієнтський сертифікат і його пароль. Будь-хто з цим файлом може підключитися до цього сервера, тож нікому його не надсилайте."
+          }
+        }
+      }
+    },
+    "There isn't enough free space on this phone. Free up some space and try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay suficiente espacio libre en este teléfono. Libera espacio e inténtalo de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰에 여유 공간이 부족합니다. 공간을 확보한 뒤 다시 시도하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому телефоні замало вільного місця. Звільніть трохи місця й спробуйте ще раз."
+          }
+        }
+      }
+    },
+    "Pangea couldn't tell which radio the messages on this phone came from, so it left them as they are." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea no pudo saber de qué radio vienen los mensajes de este teléfono, así que los dejó como estaban."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea가 이 휴대폰의 메시지가 어느 라디오에서 왔는지 알 수 없어 그대로 두었습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea не змогла визначити, з якої рації надійшли повідомлення на цьому телефоні, тож залишила їх як є."
+          }
+        }
+      }
+    },
+    "Pangea couldn't save a copy of this radio's messages, so it left everything as it was. %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea no pudo guardar una copia de los mensajes de esta radio, así que lo dejó todo como estaba. %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea가 이 라디오의 메시지 사본을 저장할 수 없어 모든 것을 그대로 두었습니다. %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea не змогла зберегти копію повідомлень цієї рації, тож залишила все як було. %@"
+          }
+        }
+      }
+    },
+    "Pangea couldn't save a copy of this radio's messages, so it left everything as it was." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea no pudo guardar una copia de los mensajes de esta radio, así que lo dejó todo como estaba."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea가 이 라디오의 메시지 사본을 저장할 수 없어 모든 것을 그대로 두었습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea не змогла зберегти копію повідомлень цієї рації, тож залишила все як було."
+          }
+        }
+      }
+    },
+    "Pangea didn't connect to this radio, because it couldn't first save a copy of the messages from your other radio. %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea no se conectó a esta radio porque antes no pudo guardar una copia de los mensajes de tu otra radio. %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 라디오의 메시지 사본을 먼저 저장할 수 없어서 Pangea가 이 라디오에 연결하지 않았습니다. %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea не підключилася до цієї рації, бо не змогла спершу зберегти копію повідомлень з вашої іншої рації. %@"
+          }
+        }
+      }
+    },
+    "Kept copy, restored only from here" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia guardada; solo se restaura desde aquí"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보관된 사본, 여기에서만 복원됨"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Збережена копія, відновлюється лише звідси"
+          }
+        }
+      }
+    },
+    "Network settings can't be saved without the Wi-Fi password. Reconnect to the radio to load it, or enter it again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los ajustes de red no se pueden guardar sin la contraseña de Wi-Fi. Vuelve a conectarte a la radio para cargarla o escríbela de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi 비밀번호 없이는 네트워크 설정을 저장할 수 없습니다. 라디오에 다시 연결해 비밀번호를 불러오거나 다시 입력하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Налаштування мережі не можна зберегти без пароля Wi-Fi. Підключіться до рації ще раз, щоб завантажити його, або введіть його знову."
+          }
+        }
+      }
+    },
+    "MQTT settings can't be saved without the MQTT password. Reconnect to the radio to load it, or enter it again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los ajustes de MQTT no se pueden guardar sin la contraseña de MQTT. Vuelve a conectarte a la radio para cargarla o escríbela de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MQTT 비밀번호 없이는 MQTT 설정을 저장할 수 없습니다. 라디오에 다시 연결해 비밀번호를 불러오거나 다시 입력하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Налаштування MQTT не можна зберегти без пароля MQTT. Підключіться до рації ще раз, щоб завантажити його, або введіть його знову."
+          }
+        }
+      }
+    },
+    "This phone doesn't have the radio's Wi-Fi or MQTT password yet. Reconnect to the radio and export again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este teléfono todavía no tiene la contraseña de Wi-Fi o de MQTT de la radio. Vuelve a conectarte a la radio y exporta de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 휴대폰에 아직 라디오의 Wi-Fi 또는 MQTT 비밀번호가 없습니다. 라디오에 다시 연결한 뒤 다시 내보내세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому телефоні ще немає пароля Wi-Fi чи MQTT рації. Підключіться до рації ще раз та експортуйте знову."
+          }
+        }
+      }
+    },
+    "Security settings can't be saved without the private key. If the field is empty, reconnect to the radio to load it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los ajustes de seguridad no se pueden guardar sin la clave privada. Si el campo está vacío, vuelve a conectarte a la radio para cargarla."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 키 없이는 보안 설정을 저장할 수 없습니다. 입력란이 비어 있으면 라디오에 다시 연결해 키를 불러오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Налаштування безпеки не можна зберегти без приватного ключа. Якщо поле порожнє, підключіться до рації ще раз, щоб завантажити його."
+          }
+        }
+      }
+    },
+    "Say hello" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saluda"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인사해 보세요"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Привітайтеся"
+          }
+        }
+      }
+    },
+    "No server certificate. Reset TAK Certificates, or import a server .p12." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay certificado de servidor. Usa Restablecer certificados TAK o importa un .p12 de servidor."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버 인증서가 없습니다. TAK 인증서 재설정을 누르거나 서버 .p12를 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Немає сертифіката сервера. Натисніть «Скинути сертифікати TAK» або імпортуйте .p12 сервера."
+          }
+        }
+      }
+    },
+    "No CA to check TAK apps against. Reset TAK Certificates, or import your CA (.pem)." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ninguna CA con la que comprobar las apps TAK. Usa Restablecer certificados TAK o importa tu CA (.pem)."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 앱을 확인할 CA가 없습니다. TAK 인증서 재설정을 누르거나 CA(.pem)를 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Немає CA для перевірки TAK-застосунків. Натисніть «Скинути сертифікати TAK» або імпортуйте свій CA (.pem)."
+          }
+        }
+      }
+    },
+    "The TAK Server only runs in Expert Mode." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor TAK solo funciona en Expert Mode."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 서버는 Expert Mode에서만 실행됩니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер TAK працює лише в Expert Mode."
+          }
+        }
+      }
+    },
+    "Couldn't set up the TAK certificates: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron configurar los certificados TAK: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 인증서를 설정할 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося налаштувати сертифікати TAK: %@"
+          }
+        }
+      }
+    },
+    "Couldn't make new TAK certificates (%@). The server keeps using the current ones until they expire. Pangea tries again when the server next starts or when you open Pangea." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron crear nuevos certificados TAK (%@). El servidor sigue usando los actuales hasta que caduquen. Pangea lo vuelve a intentar la próxima vez que se inicie el servidor o cuando abras Pangea."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 TAK 인증서를 만들 수 없습니다(%@). 서버는 현재 인증서가 만료될 때까지 계속 사용합니다. 서버가 다음에 시작될 때나 Pangea를 열 때 Pangea가 다시 시도합니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося створити нові сертифікати TAK (%@). Сервер і далі використовує поточні, доки не закінчиться їхній термін дії. Pangea спробує ще раз під час наступного запуску сервера або коли ви відкриєте Pangea."
+          }
+        }
+      }
+    },
+    "Couldn't set up TLS for the TAK Server." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo configurar TLS para el servidor TAK."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 서버의 TLS를 설정할 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося налаштувати TLS для сервера TAK."
+          }
+        }
+      }
+    },
+    "Couldn't start the TAK Server: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo iniciar el servidor TAK: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 서버를 시작할 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося запустити сервер TAK: %@"
+          }
+        }
+      }
+    },
+    "That TAK app isn't connected." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esa app TAK no está conectada."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당 TAK 앱이 연결되어 있지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей TAK-застосунок не підключено."
+          }
+        }
+      }
+    },
+    "The TAK Server isn't running." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El servidor TAK no está en marcha."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 서버가 실행 중이 아닙니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сервер TAK не запущено."
+          }
+        }
+      }
+    },
+    "TAK Certificates Renewed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificados TAK renovados"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 인증서 갱신됨"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сертифікати TAK оновлено"
+          }
+        }
+      }
+    },
+    "Download the new data package in Settings → TAK Server and import it in iTAK. The old one no longer connects." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descarga el nuevo paquete de datos en Configuración → Servidor TAK e impórtalo en iTAK. El anterior ya no se conecta."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 → TAK 서버에서 새 데이터 패키지를 다운로드해 iTAK에서 가져오세요. 이전 패키지로는 더 이상 연결되지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завантажте новий пакет даних у Параметри → Сервер TAK та імпортуйте його в iTAK. Зі старим підключення більше не працює."
+          }
+        }
+      }
+    },
+    "Running on 127.0.0.1:%lld (mTLS)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En marcha en 127.0.0.1:%lld (mTLS)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "127.0.0.1:%lld에서 실행 중 (mTLS)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Працює на 127.0.0.1:%lld (mTLS)"
+          }
+        }
+      }
+    },
+    "Stopped" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detenido"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중지됨"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинено"
+          }
+        }
+      }
+    },
+    "Couldn't import the .p12 file: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo importar el archivo .p12: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".p12 파일을 가져올 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося імпортувати файл .p12: %@"
+          }
+        }
+      }
+    },
+    "No certificate with its private key was found." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró ningún certificado con su clave privada."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 키가 있는 인증서를 찾을 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не знайдено сертифіката з його приватним ключем."
+          }
+        }
+      }
+    },
+    "This certificate couldn't be read." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer este certificado."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 인증서를 읽을 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося прочитати цей сертифікат."
+          }
+        }
+      }
+    },
+    "This isn't a PEM certificate. Choose a .pem file with a certificate in it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No es un certificado PEM. Elige un archivo .pem que contenga un certificado."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PEM 인증서가 아닙니다. 인증서가 들어 있는 .pem 파일을 선택하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це не сертифікат PEM. Виберіть файл .pem, що містить сертифікат."
+          }
+        }
+      }
+    },
+    "Keychain error: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error del llavero: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키체인 오류: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Помилка зв’язки ключів: %@"
+          }
+        }
+      }
+    },
+    "This certificate has expired." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este certificado ha caducado."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 인증서는 만료되었습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Термін дії цього сертифіката закінчився."
+          }
+        }
+      }
+    },
+    "This certificate isn't valid yet." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este certificado aún no es válido."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 인증서는 아직 유효하지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сертифікат ще не дійсний."
+          }
+        }
+      }
+    },
+    "The TAK certificates haven't been made yet. Turn on the TAK Server first." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no se han creado los certificados TAK. Activa primero el servidor TAK."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAK 인증서가 아직 만들어지지 않았습니다. 먼저 TAK 서버를 켜세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сертифікати TAK ще не створено. Спершу увімкніть сервер TAK."
+          }
+        }
+      }
+    },
+    "Import your server certificate (.p12) again, so the data package can carry what TAK apps need to trust it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a importar tu certificado de servidor (.p12) para que el paquete de datos lleve lo que las apps TAK necesitan para confiar en él."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버 인증서(.p12)를 다시 가져오세요. 그래야 TAK 앱이 서버를 신뢰하는 데 필요한 정보가 데이터 패키지에 들어갑니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Імпортуйте сертифікат сервера (.p12) ще раз, щоб пакет даних містив те, що потрібно TAK-застосункам, аби довіряти серверу."
+          }
+        }
+      }
+    },
+    "You've imported your own client CA, so the server only accepts its clients. Import a client .p12 signed by that CA to put in the data package." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importaste tu propia CA de clientes, así que el servidor solo acepta sus clientes. Importa un .p12 de cliente firmado por esa CA para incluirlo en el paquete de datos."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자체 클라이언트 CA를 가져왔기 때문에 서버는 그 CA의 클라이언트만 허용합니다. 데이터 패키지에 넣을, 그 CA가 서명한 클라이언트 .p12를 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви імпортували власний CA клієнтів, тож сервер приймає лише його клієнтів. Імпортуйте клієнтський .p12, підписаний цим CA, щоб додати його до пакета даних."
+          }
+        }
+      }
+    },
+    "This is the TAK certificate earlier versions of Pangea and Meshtastic shipped in the app. Its private keys are public, so anyone could use it. Use Pangea's certificates or your own CA." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este es el certificado TAK que incluían en la app las versiones anteriores de Pangea y Meshtastic. Sus claves privadas son públicas, así que cualquiera podría usarlo. Usa los certificados de Pangea o tu propia CA."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 버전의 Pangea와 Meshtastic 앱에 들어 있던 TAK 인증서입니다. 개인 키가 공개되어 있어 누구나 사용할 수 있습니다. Pangea 인증서나 자체 CA를 사용하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Це сертифікат TAK, який постачався в застосунку в попередніх версіях Pangea і Meshtastic. Його приватні ключі загальнодоступні, тож будь-хто може ним скористатися. Використовуйте сертифікати Pangea або власний CA."
+          }
+        }
+      }
+    },
+    "This certificate is already the TAK server's certificate, so it can't also be an accepted CA. Import the CA that signed your TAK apps' client certificates." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este certificado ya es el certificado del servidor TAK, así que no puede ser también una CA aceptada. Importa la CA que firmó los certificados de cliente de tus apps TAK."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 인증서는 이미 TAK 서버 인증서이므로 허용된 CA로도 사용할 수 없습니다. TAK 앱의 클라이언트 인증서에 서명한 CA를 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сертифікат уже є сертифікатом сервера TAK, тож він не може бути ще й дозволеним CA. Імпортуйте CA, який підписав клієнтські сертифікати ваших TAK-застосунків."
+          }
+        }
+      }
+    },
+    "This certificate is already an accepted CA, so it can't also be the TAK server's certificate. Import the server certificate your CA signed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este certificado ya es una CA aceptada, así que no puede ser también el certificado del servidor TAK. Importa el certificado de servidor que firmó tu CA."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 인증서는 이미 허용된 CA이므로 TAK 서버 인증서로도 사용할 수 없습니다. CA가 서명한 서버 인증서를 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сертифікат уже є дозволеним CA, тож він не може бути ще й сертифікатом сервера TAK. Імпортуйте сертифікат сервера, підписаний вашим CA."
+          }
+        }
+      }
+    },
+    "The TAK certificates were removed while new ones were being made." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los certificados TAK se eliminaron mientras se creaban otros nuevos."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 인증서를 만드는 동안 TAK 인증서가 삭제되었습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сертифікати TAK було видалено, поки створювалися нові."
+          }
+        }
+      }
+    },
+    "Error code: %d" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Código de error: %d"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오류 코드: %d"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Код помилки: %d"
+          }
+        }
+      }
+    },
+    "Couldn't make a key: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo crear una clave: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키를 만들 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося створити ключ: %@"
+          }
+        }
+      }
+    },
+    "Couldn't sign a certificate: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo firmar un certificado: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인증서에 서명할 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося підписати сертифікат: %@"
+          }
+        }
+      }
+    },
+    "Couldn't read a public key." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer una clave pública."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공개 키를 읽을 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося прочитати відкритий ключ."
+          }
+        }
+      }
+    },
+    "Couldn't export the private key: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo exportar la clave privada: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 키를 내보낼 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося експортувати приватний ключ: %@"
+          }
+        }
+      }
+    },
+    "Couldn't encrypt the certificate file (%d)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo cifrar el archivo del certificado (%d)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인증서 파일을 암호화할 수 없습니다(%d)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося зашифрувати файл сертифіката (%d)"
+          }
+        }
+      }
+    },
+    "Couldn't get random bytes (%d)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron obtener bytes aleatorios (%d)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "임의 바이트를 가져올 수 없습니다(%d)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося отримати випадкові байти (%d)"
+          }
+        }
+      }
+    },
+    "Couldn't open the file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo abrir el archivo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일을 열 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося відкрити файл."
+          }
+        }
+      }
+    },
+    "Couldn't read the file: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer el archivo: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일을 읽을 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося прочитати файл: %@"
+          }
+        }
+      }
+    },
+    "Unknown error" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error desconocido"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알 수 없는 오류"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Невідома помилка"
+          }
+        }
+      }
+    },
+    "Couldn't save the data package: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar el paquete de datos: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터 패키지를 저장할 수 없습니다: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося зберегти пакет даних: %@"
+          }
+        }
+      }
+    },
+    "Pangea made new TAK certificates in place of ones that were about to expire or weren't valid yet. Download the new data package below and import it in iTAK; the old one no longer connects." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea creó nuevos certificados TAK en lugar de unos que estaban a punto de caducar o que aún no eran válidos. Descarga abajo el nuevo paquete de datos e impórtalo en iTAK; el anterior ya no se conecta."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "곧 만료되거나 아직 유효하지 않은 인증서를 대신해 Pangea가 새 TAK 인증서를 만들었습니다. 아래에서 새 데이터 패키지를 다운로드해 iTAK에서 가져오세요. 이전 패키지로는 더 이상 연결되지 않습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea створила нові сертифікати TAK замість тих, термін дії яких закінчувався або які ще не були дійсні. Завантажте новий пакет даних нижче й імпортуйте його в iTAK; зі старим підключення більше не працює."
+          }
+        }
+      }
+    },
+    "Couldn't fix the primary channel. Make sure your radio is connected." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo arreglar el canal principal. Asegúrate de que tu radio esté conectada."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 채널을 수정할 수 없습니다. 라디오가 연결되어 있는지 확인하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося виправити основний канал. Переконайтеся, що рацію підключено."
+          }
+        }
+      }
+    },
+    "This node hasn't sent its user details yet." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este nodo aún no ha enviado sus datos de usuario."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 노드가 아직 사용자 정보를 보내지 않았습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей вузол ще не надіслав свої дані користувача."
+          }
+        }
+      }
+    },
+    "Your radio hasn't sent its user details yet." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu radio aún no ha enviado sus datos de usuario."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "라디오가 아직 사용자 정보를 보내지 않았습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваша рація ще не надіслала свої дані користувача."
+          }
+        }
+      }
+    },
+    "Your radio's details haven't loaded yet. Try reconnecting." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los datos de tu radio aún no se han cargado. Prueba a volver a conectarte."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "라디오 정보가 아직 로드되지 않았습니다. 다시 연결해 보세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дані вашої рації ще не завантажилися. Спробуйте підключитися знову."
+          }
+        }
+      }
+    },
+    "Route Received" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruta recibida"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "경로 수신됨"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отримано маршрут"
+          }
+        }
+      }
+    },
+    "Unknown Route" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruta desconocida"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "알 수 없는 경로"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Невідомий маршрут"
+          }
+        }
+      }
+    },
+    "Saved to Files → Pangea → TAK Routes. Open in iTAK to import." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardada en Archivos → Pangea → TAK Routes. Ábrela en iTAK para importarla."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 → Pangea → TAK Routes에 저장되었습니다. iTAK에서 열어 가져오세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Збережено у Файли → Pangea → TAK Routes. Відкрийте в iTAK, щоб імпортувати."
+          }
+        }
+      }
+    },
+    "The copy couldn't be read back, so it wasn't kept." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo volver a leer la copia, así que no se guardó."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사본을 다시 읽을 수 없어 보관하지 않았습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копію не вдалося прочитати, тому її не збережено."
+          }
+        }
+      }
+    },
+    "The copy couldn't be made. Try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo hacer la copia. Inténtalo de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사본을 만들 수 없습니다. 다시 시도하세요."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося створити копію. Спробуйте ще раз."
+          }
+        }
+      }
+    },
+    "This backup couldn't be read, so nothing was restored. It has been set aside." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer esta copia de seguridad, así que no se restauró nada. Se ha apartado."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 백업을 읽을 수 없어 아무것도 복원하지 않았습니다. 백업은 따로 보관했습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цю резервну копію не вдалося прочитати, тому нічого не відновлено. Її відкладено окремо."
+          }
+        }
+      }
+    },
+    "This backup couldn't be restored." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo restaurar esta copia de seguridad."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 백업을 복원할 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цю резервну копію не вдалося відновити."
+          }
+        }
+      }
+    },
+    "The backup's file is missing, so nothing was restored." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta el archivo de la copia de seguridad, así que no se restauró nada."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 파일이 없어 아무것도 복원하지 않았습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Файл резервної копії відсутній, тому нічого не відновлено."
+          }
+        }
+      }
+    },
+    "No backup was found for this node." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró ninguna copia de seguridad de este nodo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 노드의 백업을 찾을 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Резервну копію для цього вузла не знайдено."
+          }
+        }
+      }
+    },
+    "No connected node found to back up." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay ningún nodo conectado para hacer una copia de seguridad."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업할 연결된 노드가 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Немає підключеного вузла для резервного копіювання."
+          }
+        }
+      }
+    },
+    "Backup could not be created." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo crear la copia de seguridad."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업을 만들 수 없습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося створити резервну копію."
+          }
+        }
+      }
+    },
+    "Pangea didn't connect to this radio, because it couldn't first save a copy of the messages from your other radio." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea no se conectó a esta radio porque antes no pudo guardar una copia de los mensajes de tu otra radio."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 라디오의 메시지 사본을 먼저 저장할 수 없어 Pangea가 이 라디오에 연결하지 않았습니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pangea не підключилася до цієї рації, бо спершу не змогла зберегти копію повідомлень з вашої іншої рації."
+          }
+        }
+      }
+    },
+    "To switch, pick another radio below. Radios that are turned on and nearby show up here. This radio's chats stay saved on this phone and come back when you pair it again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para cambiar, elige otra radio abajo. Aquí aparecen las radios encendidas y cercanas. Los chats de esta radio se quedan guardados en este teléfono y vuelven cuando la emparejes de nuevo."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전환하려면 아래에서 다른 라디오를 선택하세요. 켜져 있고 근처에 있는 라디오가 여기에 표시됩니다. 이 라디오의 채팅은 이 휴대폰에 저장되어 있다가 다시 페어링하면 돌아옵니다."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб перейти, виберіть іншу рацію нижче. Тут з'являються ввімкнені рації поблизу. Чати цієї рації залишаються збереженими на цьому телефоні й повернуться, коли ви знову її під'єднаєте."
+          }
+        }
+      }
+    },
+    "Backup & Restore" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copia de seguridad y restauración"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백업 및 복원"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Резервне копіювання та відновлення"
           }
         }
       }

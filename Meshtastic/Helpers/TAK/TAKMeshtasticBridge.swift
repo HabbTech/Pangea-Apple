@@ -26,6 +26,10 @@ final class TAKMeshtasticBridge {
 	/// Key: callsign (e.g., "OLD SALT"), Value: device UID (e.g., "ANDROID-abc123-def456")
 	private var callsignToDeviceUID: [String: String] = [:]
 
+	/// The most callsigns remembered. Anyone on the channel can send any number of them; a
+	/// real team is far smaller, and one forgotten comes back with its next position report.
+	static let maxKnownContacts = 500
+
 	init(accessoryManager: AccessoryManager?, takServerManager: TAKServerManager?) {
 		self.accessoryManager = accessoryManager
 		self.takServerManager = takServerManager
@@ -40,6 +44,10 @@ final class TAKMeshtasticBridge {
 		let (actualDeviceUID, _) = Self.parseDeviceCallsign(deviceUID)
 		guard !actualDeviceUID.isEmpty else { return }
 		let previousUID = callsignToDeviceUID[callsign]
+		if previousUID == nil, callsignToDeviceUID.count >= Self.maxKnownContacts,
+		   let forgotten = callsignToDeviceUID.keys.first {
+			callsignToDeviceUID.removeValue(forKey: forgotten)
+		}
 		callsignToDeviceUID[callsign] = actualDeviceUID
 		if previousUID != actualDeviceUID {
 			Logger.tak.debug("Registered contact: \(callsign) → \(actualDeviceUID)")
@@ -269,7 +277,7 @@ final class TAKMeshtasticBridge {
 		// Status (battery)
 		if let status = cot.status {
 			var cotStatus = Status()
-			cotStatus.battery = UInt32(max(0, status.battery))
+			cotStatus.battery = UInt32(clamping: max(0, min(status.battery, 100)))
 			takPacket.status = cotStatus
 			Logger.tak.debug("TAKPacket.status: battery=\(cotStatus.battery)")
 		}
@@ -285,6 +293,13 @@ final class TAKMeshtasticBridge {
 			// Atom type (position) - create PLI
 			var pli = PLI()
 
+			// A position off the globe (or not a number) can't be sent, and would trap converting.
+			guard cot.latitude.isFinite, (-90.0...90.0).contains(cot.latitude),
+				  cot.longitude.isFinite, (-180.0...180.0).contains(cot.longitude) else {
+				Logger.tak.warning("Skipping PLI with an invalid position")
+				return nil
+			}
+
 			// Convert lat/lon to integer format (degrees * 1e7)
 			let latI = Int32(cot.latitude * 1e7)
 			let lonI = Int32(cot.longitude * 1e7)
@@ -294,7 +309,7 @@ final class TAKMeshtasticBridge {
 			if cot.hae >= 9999999.0 || cot.hae.isNaN || cot.hae.isInfinite {
 				altitudeValue = 0  // Unknown altitude
 			} else {
-				altitudeValue = Int32(clamping: Int(cot.hae))
+				altitudeValue = Int32(max(min(cot.hae, Double(Int32.max)), Double(Int32.min)))
 			}
 
 			pli.latitudeI = latI
@@ -302,8 +317,8 @@ final class TAKMeshtasticBridge {
 			pli.altitude = altitudeValue
 
 			if let track = cot.track {
-				pli.speed = UInt32(max(0, track.speed))
-				pli.course = UInt32(max(0, track.course))
+				pli.speed = Self.wireUInt32(track.speed)
+				pli.course = Self.wireUInt32(track.course)
 			}
 
 			takPacket.pli = pli
@@ -432,6 +447,12 @@ final class TAKMeshtasticBridge {
 
 		Logger.tak.debug("=== End Conversion ===")
 		return takPacket
+	}
+
+	/// A CoT number as an unsigned wire field: negative or not a number is 0, too large is the most it holds.
+	nonisolated static func wireUInt32(_ value: Double) -> UInt32 {
+		guard value.isFinite, value > 0 else { return 0 }
+		return value >= Double(UInt32.max) ? UInt32.max : UInt32(value)
 	}
 
 	// MARK: - Pangea → TAK (TAKPacket to CoT)
@@ -697,7 +718,9 @@ final class TAKMeshtasticBridge {
 			  let user = node.user else { return }
 		
 		let senderName = user.longName ?? user.shortName ?? "Unknown"
-		let uid = "MSG-\(nodeNum)-\(Int(Date().timeIntervalSince1970))"
+		// Unique per message: TAK apps tell chat messages apart by this id, and two from one
+		// node in the same second used to share one.
+		let uid = "MSG-\(nodeNum)-\(UUID().uuidString)"
 		
 		// Determine if this is a DM or broadcast
 		let isDirectMessage = destination != UInt32.max

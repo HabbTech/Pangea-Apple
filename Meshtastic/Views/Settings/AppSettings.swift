@@ -40,8 +40,6 @@ struct AppSettings: View {
 	@AppStorage(NodeListPreferences.shouldShowChannel.rawValue) private var shouldShowChannel = true
 	@AppStorage(NodeListPreferences.shouldShowHops.rawValue) private var shouldShowHops = true
 	@AppStorage(NodeListPreferences.shouldShowSignal.rawValue) private var shouldShowSignal = true
-	// Pangea: off unless turned on, since it sends the translated pages to an outside service.
-	@AppStorage("participateInDistributedTranslations") private var participateInDistributedTranslations = false
 
 	let autoconnectBinding = Binding<Bool>(get: {
 		return UserDefaults.autoconnectOnDiscovery
@@ -258,17 +256,6 @@ struct AppSettings: View {
 						Label("Reset App Settings", systemImage: "arrow.counterclockwise.circle")
 							.foregroundColor(.red)
 					}
-				}
-				// Pangea: the bundled documentation is an Expert Mode screen, so this is too.
-				if expertModeEnabled {
-				Section(header: Text("Documentation Translations")) {
-					Toggle(isOn: $participateInDistributedTranslations) {
-						Label("Participate in Distributed Translations", systemImage: "globe")
-					}
-					Text("Upload on-device translated documentation to help improve translations for the community. Translated docs are shared anonymously so other users get instant translations without needing on-device models.")
-						.foregroundStyle(.secondary)
-						.font(idiom == .phone ? .caption : .callout)
-				}
 				}
 			}
 		}

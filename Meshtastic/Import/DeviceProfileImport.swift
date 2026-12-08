@@ -222,6 +222,9 @@ struct DeviceProfileImportPlan {
 	/// Items present in the profile that this firmware cannot apply, with the reason. These are never
 	/// sent: the radio would accept them, report success, and silently discard them.
 	let unsupported: [(item: ImportItem, support: FirmwareSupport)]
+	/// The profile's Security section isn't offered: it carries no private key and this phone
+	/// doesn't have the node's (see `Config.SecurityConfig.dropsPrivateKey`).
+	let securityHeldBack: Bool
 
 	/// Parses untrusted file bytes into a `DeviceProfile`, guarding size before decode. This is the
 	/// trust boundary for imported files.
@@ -398,13 +401,16 @@ struct DeviceProfileImportPlan {
 
 		// 7. Personalization: ringtone + canned-message text. Emitted after the Canned Message module
 		//    config (step 6) so the text isn't clobbered by the module config that follows it.
+		//    A profile file can hold any length; both are cut to what the firmware keeps, as the
+		//    editors do, so what's sent is what the radio ends up with.
 		if profile.hasRingtone, !profile.ringtone.isEmpty {
 			items.append(ImportItem(kind: .ringtone, section: .personalization, summary: "Ringtone",
-									isSensitive: false, mayReboot: false, payload: .ringtone(profile.ringtone)))
+									isSensitive: false, mayReboot: false, payload: .ringtone(MeshPackets.clampedRingtone(profile.ringtone))))
 		}
 		if profile.hasCannedMessages, !profile.cannedMessages.isEmpty {
 			items.append(ImportItem(kind: .cannedMessagesText, section: .personalization, summary: "Canned messages",
-									isSensitive: false, mayReboot: false, payload: .cannedMessagesText(profile.cannedMessages)))
+									isSensitive: false, mayReboot: false,
+									payload: .cannedMessagesText(MeshPackets.clampedCannedMessages(profile.cannedMessages))))
 		}
 
 		// 8. Fixed position — only when set to real coordinates (inverse of export's guard). Ordered after
@@ -433,14 +439,22 @@ struct DeviceProfileImportPlan {
 
 		// 11. Security — opt-in, sensitive. Late because admin-key/isManaged changes can restrict further
 		//     local admin.
+		var securityHeldBack = false
 		if profile.hasConfig, config.hasSecurity {
 			// Preserve the node's own keypair when the profile doesn't carry one (partial/event config).
 			let mergedSecurity = DeviceProfileImportPlan.securityConfig(from: config.security, base: currentSecurity)
 			let keepsIdentity = currentSecurity != nil && config.security.privateKey.isEmpty && config.security.publicKey.isEmpty
-			items.append(ImportItem(kind: .securityConfig, section: .security,
-									summary: keepsIdentity ? "Admin access & flags (keeps this node's keys)" : "Node identity, keys & admin access",
-									isSensitive: true, mayReboot: true, payload: .securityConfig(mergedSecurity)))
+			if mergedSecurity.dropsPrivateKey(knownPublicKey: currentUser?.publicKey) {
+				// Neither the profile nor this phone has the node's private key, and sending one
+				// without it makes the radio a new key pair. Held back; the review says why.
+				securityHeldBack = true
+			} else {
+				items.append(ImportItem(kind: .securityConfig, section: .security,
+										summary: keepsIdentity ? "Admin access & flags (keeps this node's keys)" : "Node identity, keys & admin access",
+										isSensitive: true, mayReboot: true, payload: .securityConfig(mergedSecurity)))
+			}
 		}
+		self.securityHeldBack = securityHeldBack
 
 		// 12. TERMINAL: Channels & LoRa. The channel URL itself does not reboot (set_channel passes
 		//     shouldReboot = false, AdminModule.cpp:1398). A standalone LoRa config does not reboot on
@@ -479,8 +493,9 @@ struct DeviceProfileImportPlan {
 				rejected.append((item, support))
 			}
 		}
-		// A profile whose only contents are unsupported still has nothing we can apply.
-		guard !applyable.isEmpty else { throw DeviceProfileImportError.nothingToImport }
+		// A profile whose only contents are unsupported still has nothing we can apply. One whose
+		// Security section was held back is shown, to say why.
+		guard !applyable.isEmpty || securityHeldBack else { throw DeviceProfileImportError.nothingToImport }
 		self.items = applyable
 		self.unsupported = rejected
 	}

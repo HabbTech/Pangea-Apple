@@ -37,6 +37,25 @@ enum BackupKey {
 		guard key.hasPrefix(nodeNumberPrefix) else { return false }
 		return Int64(key.dropFirst(nodeNumberPrefix.count)) != nil
 	}
+
+	/// Whether this is a key `forDevice` makes: lowercase hex, two digits to a byte, whatever
+	/// length the radio's id is.
+	static func isDeviceKey(_ key: String) -> Bool {
+		!key.isEmpty && key.count.isMultiple(of: 2) && key.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
+	}
+
+	/// Marks the folder of a copy kept beside a radio's backup (see `BackupEntry.keptAside`).
+	static let keptPrefix = "kept-"
+
+	/// A new, unique key for a kept copy: when it was set aside, and a few random characters.
+	static func newKeptKey(now: Date = .now) -> String {
+		"\(keptPrefix)\(Int(now.timeIntervalSince1970))-\(UUID().uuidString.prefix(8).lowercased())"
+	}
+
+	static func isKeptKey(_ key: String) -> Bool {
+		guard key.hasPrefix(keptPrefix), key.count > keptPrefix.count else { return false }
+		return key.dropFirst(keptPrefix.count).allSatisfy { $0 == "-" || ($0.isASCII && ($0.isNumber || $0.isLowercase)) }
+	}
 }
 
 /// Represents a single node's backup snapshot metadata.
@@ -56,10 +75,35 @@ struct BackupEntry: Codable, Sendable {
 	var checksum: String
 	/// Relative path from `NodeBackups/` to backup directory
 	var backupPath: String
+	/// The copy has been rebuilt as one file without the radio secrets (see
+	/// `NodeBackupManager.compactBackupSnapshot`). Nil for one that hasn't been yet: a backup
+	/// taken before this was kept, or one whose rebuild didn't finish.
+	var secretsCleared: Bool?
+	/// A copy kept beside the radio's backup rather than replacing or replaced by it: the live
+	/// store as it was before Backup Management restored that radio's own backup over it, a
+	/// backup the live store didn't come from (see `storeID`) when a new one was taken, or a
+	/// copy of the same name put back in Documents. Never restored on its own, only from Backup
+	/// Management, and never deleted for another copy. Nil for an ordinary backup.
+	var keptAside: Bool?
+	/// Which run of the live store the copy was taken from. A switch that empties the live
+	/// store starts a new run, and so does a restore: the copy brought back is moved onto the
+	/// new run as its start, so what's taken from the store after it carries on from it, and
+	/// every other copy of the old run holds what the store doesn't. Nil for one taken before
+	/// this was recorded, or listed again from its folder.
+	var storeID: String?
+	/// Where in its run the copy was taken: the first copy of a run is 1, the next 2, and so on;
+	/// a copy a restore brought back is 0. Within one run a later copy holds everything an
+	/// earlier one does, so this is what "not newer" means (see `NodeBackupManager.mayReplace`).
+	/// Nil for one taken before this was recorded.
+	var storeSequence: Int?
+	/// The copy passed SQLite's own check when it was made, so what it holds can be read back.
+	/// Nil for one made before this was recorded, or listed again from its folder.
+	var checked: Bool?
 
-	/// Where this entry belongs in the index.
+	/// Where this entry belongs in the index. A kept copy has its own folder for a key, so it
+	/// sits beside the radio's backup instead of taking its place.
 	var key: String {
-		deviceId ?? BackupKey.forNode(nodeNum)
+		keptAside == true ? backupPath : (deviceId ?? BackupKey.forNode(nodeNum))
 	}
 }
 
@@ -76,12 +120,20 @@ struct BackupIndex: Codable, Sendable {
 	var entries: [String: BackupEntry] = [:]
 	/// Timestamp of last index modification
 	var lastModified: Date = .now
+	/// The run the live store is on now (see `BackupEntry.storeID`). Nil until the first
+	/// backup, restore or clear after this was added.
+	var liveStoreID: String?
+	/// How far along that run the live store is: the sequence of the last copy taken from it, or
+	/// of the copy restored into it (see `BackupEntry.storeSequence`).
+	var liveStoreSequence: Int?
 
 	init() {}
 
 	init(from decoder: any Decoder) throws {
 		let container = try decoder.container(keyedBy: CodingKeys.self)
 		lastModified = try container.decodeIfPresent(Date.self, forKey: .lastModified) ?? .now
+		liveStoreID = try container.decodeIfPresent(String.self, forKey: .liveStoreID)
+		liveStoreSequence = try container.decodeIfPresent(Int.self, forKey: .liveStoreSequence)
 
 		if let keyed = try? container.decode([String: BackupEntry].self, forKey: .entries) {
 			entries = keyed

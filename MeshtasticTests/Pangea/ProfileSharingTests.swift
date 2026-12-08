@@ -799,25 +799,26 @@ struct ReceivedProfileTests {
 @Suite("Received photos")
 struct ReceivedPhotoTests {
 
-	private func png(width: Int, height: Int) throws -> Data {
+	/// JPEG, one of the two formats Pangea sends photos in.
+	private func jpeg(width: Int, height: Int) throws -> Data {
 		let format = UIGraphicsImageRendererFormat()
 		format.scale = 1
 		let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { context in
 			UIColor.green.setFill()
 			context.fill(CGRect(x: 0, y: 0, width: width, height: height))
 		}
-		return try #require(image.pngData())
+		return try #require(image.jpegData(compressionQuality: 0.8))
 	}
 
 	@Test func onlySmallRealImagesAreKept() throws {
-		#expect(PhotoCompressor.isAcceptableAvatar(try png(width: 256, height: 256)))
-		#expect(!PhotoCompressor.isAcceptableAvatar(try png(width: 2000, height: 20)))
+		#expect(PhotoCompressor.isAcceptableAvatar(try jpeg(width: 256, height: 256)))
+		#expect(!PhotoCompressor.isAcceptableAvatar(try jpeg(width: 2000, height: 20)))
 		#expect(!PhotoCompressor.isAcceptableAvatar(Data(repeating: 7, count: 300)))
 		#expect(!PhotoCompressor.isAcceptableAvatar(Data()))
 	}
 
 	@Test func decodingIsCappedAtAvatarSize() throws {
-		let image = try #require(PhotoCompressor.avatarImage(from: try png(width: 1200, height: 1200)))
+		let image = try #require(PhotoCompressor.avatarImage(from: try jpeg(width: 1200, height: 1200)))
 		#expect(max(image.size.width * image.scale, image.size.height * image.scale) <= 256)
 	}
 

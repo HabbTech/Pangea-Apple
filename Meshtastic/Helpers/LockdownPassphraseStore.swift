@@ -55,7 +55,10 @@ final class LockdownPassphraseStore: LockdownPassphraseStoring {
 
 	static let shared = LockdownPassphraseStore()
 
-	private let service = "meshtastic.lockdown.passphrase"
+	/// Clear App Data removes everything under it.
+	static let keychainService = "meshtastic.lockdown.passphrase"
+
+	private let service = LockdownPassphraseStore.keychainService
 	private let keychain: KeychainHelper
 
 	init(keychain: KeychainHelper = .standard) {

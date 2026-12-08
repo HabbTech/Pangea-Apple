@@ -80,6 +80,22 @@ struct BackupRestoreSection: View {
 					.font(.caption)
 					.foregroundColor(.secondary)
 			}
+
+			// Pangea: the copies of each radio's chats kept on this phone, and the way back to an
+			// earlier one. Expert Mode on every build: a kept copy can be the only copy of a
+			// radio's earlier chats.
+			NavigationLink(value: SettingsNavigationState.backupManagement) {
+				VStack(alignment: .leading, spacing: 2) {
+					Label {
+						Text("Backup Management")
+					} icon: {
+						Image(systemName: "externaldrive")
+					}
+					Text("Expert Mode")
+						.font(.caption2)
+						.foregroundStyle(Color.pangeaTertiary)
+				}
+			}
 		}
 		.confirmationDialog(
 			"Export Device Configuration",
@@ -192,6 +208,19 @@ struct BackupRestoreSection: View {
 	}
 
 	private func exportConfiguration(for node: NodeInfoEntity) {
+		// Without the private key the file would hold half the node's identity, and restoring
+		// it would leave the node with a public key that doesn't match its private one.
+		if node.securityConfig?.protoConfig.dropsPrivateKey(knownPublicKey: node.user?.publicKey) == true {
+			exportFailedMessage = String(localized: "This phone doesn't have the radio's private key yet. Reconnect to the radio and export again.")
+			isPresentingExportFailedAlert = true
+			return
+		}
+		// The same for a Wi-Fi or MQTT password: the file would blank it on the radio it's imported onto.
+		if node.isMissingRadioPasswords() {
+			exportFailedMessage = String(localized: "This phone doesn't have the radio's Wi-Fi or MQTT password yet. Reconnect to the radio and export again.")
+			isPresentingExportFailedAlert = true
+			return
+		}
 		do {
 			let data = try node.exportDeviceProfile().serializedData()
 			exportConfigDocument = DeviceProfileDocument(profileData: data)

@@ -107,7 +107,7 @@ struct ChannelMessageRow: View {
 			// Pangea: only when the quoted message is here. It's often one this device never
 			// heard (out of range, or sent before Pangea was installed), and then the reply
 			// shows as a plain message.
-			if message.replyID > 0, let quoted = replyMessage {
+			if message.replyID != 0, let quoted = replyMessage {
 				HStack {
 					Spacer(minLength: isCurrentUser ? 50 : 0)
 					

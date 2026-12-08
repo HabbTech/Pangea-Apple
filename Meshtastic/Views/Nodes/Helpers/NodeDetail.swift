@@ -296,8 +296,8 @@ struct NodeDetail: View {
 					.textSelection(.enabled)
 			}
 			.accessibilityElement(children: .combine)
-			// One trust row, the strongest that applies, resolved the same way the node list
-			// resolves its glyph — showing both at once said the node was vouched for twice.
+			// One row, the strongest that applies, resolved the same way the node list resolves
+			// its glyph. Showing more than one at once was redundant.
 			// Affirmative only: a node that has earned none of these gets no row.
 			if nodeNum == accessoryManager.activeDeviceNum {
 				// You hold this radio, so neither of the other two describes it: you did not
@@ -314,12 +314,13 @@ struct NodeDetail: View {
 					detail: "Verified in person"
 				)
 			} else if node.hasXeddsaSigned {
-				// NodeInfo is itself a signed broadcast, so the node's identity is verified by
-				// extension when the radio accepts the signature.
+				// The radio verified a signature on this node's packets, made with its key. That is
+				// all it says: the name shown here can arrive unsigned from anyone nearby, so the
+				// row doesn't vouch for it.
 				trustRow(
 					icon: AnyView(SignedNodeIcon.image.foregroundColor(.green)),
-					title: "Signed node",
-					detail: "Verified by the radio"
+					title: "Signed messages",
+					detail: "Its messages are signed with its key. Names can still be changed by others nearby."
 				)
 			}
 			if let user = currentUser, user.keyMatch {

@@ -125,7 +125,7 @@ private struct StatusMessageAlertModifier: ViewModifier {
 		// rejects it. The editor requested a refresh when it opened — if none arrived by
 		// now, skip the send and the optimistic local update rather than pretending it worked.
 		if presentedNode.num != deviceNum && !presentedNode.hasLiveAdminSession {
-			Logger.mesh.warning("⚠️ Not saving status message for \(toUser.longName ?? "unknown node", privacy: .public): admin session expired")
+			Logger.mesh.warning("⚠️ Not saving status message for \(toUser.longName ?? "unknown node", privacy: .private): admin session expired")
 			return
 		}
 		var config = ModuleConfig.StatusMessageConfig()

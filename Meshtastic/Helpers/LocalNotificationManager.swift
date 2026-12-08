@@ -10,9 +10,10 @@ class LocalNotificationManager {
 
     var notifications = [Notification]()
 	private let removeDeliveredNotifications: ([String]) -> Void
-	let thumbsUpAction = UNNotificationAction(identifier: "messageNotification.thumbsUpAction", title: "👍 \(Tapbacks.thumbsUp.description)", options: [])
-	let thumbsDownAction = UNNotificationAction(identifier: "messageNotification.thumbsDownAction", title: "👎  \(Tapbacks.thumbsDown.description)", options: [])
-	let replyInputAction =  UNTextInputNotificationAction(identifier: "messageNotification.replyInputAction", title: "Reply".localized, options: [])
+	// Each of these sends over the radio as the owner, so the phone has to be unlocked first.
+	let thumbsUpAction = UNNotificationAction(identifier: "messageNotification.thumbsUpAction", title: "👍 \(Tapbacks.thumbsUp.description)", options: [.authenticationRequired])
+	let thumbsDownAction = UNNotificationAction(identifier: "messageNotification.thumbsDownAction", title: "👎  \(Tapbacks.thumbsDown.description)", options: [.authenticationRequired])
+	let replyInputAction =  UNTextInputNotificationAction(identifier: "messageNotification.replyInputAction", title: "Reply".localized, options: [.authenticationRequired])
 
 	init(removeDeliveredNotifications: @escaping ([String]) -> Void = { identifiers in
 		UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
@@ -119,7 +120,7 @@ class LocalNotificationManager {
         UNUserNotificationCenter.current().getPendingNotificationRequests { notifications in
 
             for notification in notifications {
-				Logger.services.debug("\(notification, privacy: .public)")
+				Logger.services.debug("\(notification, privacy: .private)")
             }
         }
     }

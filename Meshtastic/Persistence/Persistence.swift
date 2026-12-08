@@ -8,6 +8,7 @@
 import SwiftData
 import OSLog
 import Foundation
+import SQLite3
 import UIKit
 
 @MainActor
@@ -192,6 +193,129 @@ class PersistenceController {
 		}
 	}
 
+	/// Removes the copies of a store that failed to open, which launch renames aside as
+	/// `<store>-broken-<time>` (see init) with everything that was in it. Clear App Data.
+	nonisolated static func removeBrokenStoreCopies(in folders: [URL], storeFileName: String = "Meshtastic.store") {
+		let fm = FileManager.default
+		let prefix = storeFileName + "-broken-"
+		for folder in folders {
+			let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+			for name in names where name.hasPrefix(prefix) {
+				do {
+					try fm.removeItem(at: folder.appendingPathComponent(name))
+				} catch {
+					Logger.data.error("💾 Couldn't remove \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+				}
+			}
+		}
+	}
+
+	/// Set when Clear App Data couldn't rebuild the store file; the next launch does it before
+	/// the container opens.
+	static let scrubStoreOnLaunchKey = "pangeaScrubStoreOnLaunch"
+	/// Set when the store's WAL couldn't be emptied after the radio secrets left the store (see
+	/// `clearStoreLog`); the next launch does it before the container opens.
+	static let clearStoreLogOnLaunchKey = "pangeaClearStoreLogOnLaunch"
+
+	/// After `RadioSecretStore.moveSecretsOutOfStore` has emptied the secret columns. The rows
+	/// no longer hold the secrets, but the WAL keeps the earlier copies of those pages until it
+	/// is emptied, and it goes into iCloud and computer backups with the store. If that can't
+	/// be done now (a fetch holds the WAL open), the next launch does it first.
+	func clearStoreLog() async {
+		guard !inMemory, !isProvisionalPendingFirstUnlock else { return }
+		let storeURL = ModelConfiguration(storeName, schema: Schema(versionedSchema: MeshtasticSchema.current), isStoredInMemoryOnly: false, allowsSave: true).url
+		let cleared = await Task.detached(priority: .utility) {
+			Self.checkpointStore(at: storeURL)
+		}.value
+		if cleared {
+			UserDefaults.standard.removeObject(forKey: Self.clearStoreLogOnLaunchKey)
+		} else {
+			UserDefaults.standard.set(true, forKey: Self.clearStoreLogOnLaunchKey)
+		}
+	}
+
+	/// Moves everything in the WAL into the store file and empties the WAL. True when it's
+	/// empty, or when there is no file.
+	nonisolated static func checkpointStore(at storeURL: URL, busyTimeoutMilliseconds: Int32 = 5000) -> Bool {
+		guard FileManager.default.fileExists(atPath: storeURL.path) else { return true }
+		var database: OpaquePointer?
+		guard sqlite3_open_v2(storeURL.path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let database else {
+			sqlite3_close(database)
+			Logger.data.error("💾 Couldn't open the store to empty its log")
+			return false
+		}
+		defer { sqlite3_close(database) }
+		sqlite3_busy_timeout(database, busyTimeoutMilliseconds)
+		return truncateLog(of: database)
+	}
+
+	/// A TRUNCATE checkpoint that says whether it finished. `PRAGMA wal_checkpoint` returns OK
+	/// even when a reader on another connection kept it from copying every frame, and only its
+	/// result row, which `sqlite3_exec` throws away, says so. Then the WAL keeps what it held.
+	nonisolated static func truncateLog(of database: OpaquePointer) -> Bool {
+		// A connection opens the WAL only once it has read something. Before that the checkpoint
+		// does nothing and reports the store as not being in WAL mode.
+		guard sqlite3_exec(database, "SELECT count(*) FROM sqlite_master;", nil, nil, nil) == SQLITE_OK else {
+			Logger.data.error("💾 Couldn't read the store to empty its log")
+			return false
+		}
+		var logFrames: Int32 = 0
+		var checkpointedFrames: Int32 = 0
+		let result = sqlite3_wal_checkpoint_v2(database, nil, SQLITE_CHECKPOINT_TRUNCATE, &logFrames, &checkpointedFrames)
+		// Both are -1 for a store that isn't in WAL mode: nothing to empty. A reader that stops
+		// it can leave every frame copied (the counts equal) with the WAL not yet emptied: BUSY.
+		guard result == SQLITE_OK, logFrames == checkpointedFrames else {
+			Logger.data.error("💾 Couldn't empty the store's log (\(result, privacy: .public): \(checkpointedFrames, privacy: .public) of \(logFrames, privacy: .public) frames)")
+			return false
+		}
+		return true
+	}
+
+	/// After Clear App Data. Deleting rows leaves what was in them in the file's free pages and in
+	/// old WAL frames until SQLite reuses them. VACUUM rebuilds the file from the rows that are
+	/// left and truncating the WAL drops the old frames. It runs through a connection of its own
+	/// beside the container's, which SQLite allows. If that can't get the database in time, the
+	/// next launch does it before anything opens the store.
+	func scrubDeletedData() async {
+		guard !inMemory else { return }
+		let storeURL = ModelConfiguration(storeName, schema: Schema(versionedSchema: MeshtasticSchema.current), isStoredInMemoryOnly: false, allowsSave: true).url
+		let scrubbed = await Task.detached(priority: .userInitiated) {
+			Self.vacuumStore(at: storeURL)
+		}.value
+		if scrubbed {
+			UserDefaults.standard.removeObject(forKey: Self.scrubStoreOnLaunchKey)
+		} else {
+			UserDefaults.standard.set(true, forKey: Self.scrubStoreOnLaunchKey)
+		}
+	}
+
+	/// Rebuilds a SQLite file without its free pages and empties its WAL. True when done, or when
+	/// there is no file.
+	nonisolated static func vacuumStore(at storeURL: URL, busyTimeoutMilliseconds: Int32 = 5000) -> Bool {
+		guard FileManager.default.fileExists(atPath: storeURL.path) else { return true }
+		var database: OpaquePointer?
+		guard sqlite3_open_v2(storeURL.path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let database else {
+			sqlite3_close(database)
+			Logger.data.error("💾 Couldn't open the store to rebuild it")
+			return false
+		}
+		defer { sqlite3_close(database) }
+		sqlite3_busy_timeout(database, busyTimeoutMilliseconds)
+		// A checkpoint a reader kept from finishing leaves the deleted rows' pages in the file
+		// and the WAL, so it counts as not done and the next launch tries again.
+		guard truncateLog(of: database) else { return false }
+		var errorMessage: UnsafeMutablePointer<CChar>?
+		guard sqlite3_exec(database, "VACUUM;", nil, nil, &errorMessage) == SQLITE_OK else {
+			let message = errorMessage.map { String(cString: $0) } ?? "unknown error"
+			sqlite3_free(errorMessage)
+			Logger.data.error("💾 Couldn't rebuild the store: \(message, privacy: .public)")
+			return false
+		}
+		guard truncateLog(of: database) else { return false }
+		Logger.data.info("💾 Rebuilt the store file after clearing it")
+		return true
+	}
+
 	private static func removeStoreFiles(at storeURL: URL) {
 		let fm = FileManager.default
 		let storeFiles = [
@@ -237,6 +361,21 @@ class PersistenceController {
 			NodeBackupManager.sweepStagedBackupDirectories()
 		}
 
+		// Clear App Data couldn't rebuild the store last time (see scrubDeletedData). Nothing has
+		// it open yet. Not while data protection still locks it; a later launch does it then.
+		if !inMemory, UserDefaults.standard.bool(forKey: Self.scrubStoreOnLaunchKey),
+		   !Self.storeExistsButIsUnreadable(at: config.url),
+		   Self.vacuumStore(at: config.url) {
+			UserDefaults.standard.removeObject(forKey: Self.scrubStoreOnLaunchKey)
+		}
+		// The same for the WAL the radio secrets' move left behind (see clearStoreLog).
+		if !inMemory, UserDefaults.standard.bool(forKey: Self.clearStoreLogOnLaunchKey),
+		   !Self.storeExistsButIsUnreadable(at: config.url),
+		   Self.checkpointStore(at: config.url) {
+			UserDefaults.standard.removeObject(forKey: Self.clearStoreLogOnLaunchKey)
+		}
+		let storeExisted = inMemory || FileManager.default.fileExists(atPath: config.url.path)
+
 		// ── Step 0: guard Core Data store from being clobbered ───────────────
 		// Both the App Store (Core Data) build and this (SwiftData) build use
 		// "Meshtastic.sqlite".  If we let SwiftData open the file first it will
@@ -261,6 +400,7 @@ class PersistenceController {
 				)
 			}
 			container.mainContext.autosaveEnabled = false
+			isNewStore = !storeExisted
 			Logger.data.info("💾 SwiftData store initialized successfully")
 		} catch {
 			// The store could not be opened. Before treating that as corruption, rule out
@@ -314,6 +454,10 @@ class PersistenceController {
 				let to = directory.appendingPathComponent(storeFileName + suffix + sidecar)
 				try? fm.moveItem(at: from, to: to)
 			}
+			// The radio's backup is now the last good copy of its chats, and the empty store that
+			// replaces this one mustn't take that backup's place at the next switch. The backup
+			// index isn't open yet, so the new run is recorded when it is.
+			UserDefaults.standard.set(true, forKey: NodeBackupManager.liveStoreReplacedKey)
 			do {
 				container = try ModelContainer(
 					for: schema,
@@ -358,6 +502,11 @@ class PersistenceController {
 
 	/// A pre-SwiftData store is waiting to be imported (see `LegacyStoreImport`).
 	private(set) var needsLegacyImport = false
+
+	/// There was no store file before this launch: a fresh install (or the first launch after
+	/// one that kept its chats in Core Data). Keychain items outlive the app, so whatever an
+	/// earlier install left there belongs to nothing now (see `MeshtasticAppleApp.init`).
+	private(set) var isNewStore = false
 
 	@MainActor
 	public func clearDatabase(includeRoutes: Bool = true) {

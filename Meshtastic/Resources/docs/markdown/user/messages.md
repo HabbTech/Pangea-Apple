@@ -86,7 +86,7 @@ existing thread is never hidden.
 
 ### Signing
 
-A green shield (🛡️) on a broadcast message bubble means the message is **signed and verified** — the radio cryptographically verified an XEdDSA signature over the sender's identity key (firmware 2.8 or later). The shield answers a different question from the encryption lock: the **lock** means a direct message is *private*, while the **shield** means a broadcast is *authentic* (you know who really sent it).
+A green shield (🛡️) on a broadcast message bubble means the message is **signed and verified** — the radio cryptographically verified an XEdDSA signature from the sending node's key (firmware 2.8 or later). The shield answers a different question from the encryption lock: the **lock** means a direct message is *private*, while the **shield** means a broadcast was *signed with the sending node's key*. It does not vouch for the name shown on the message: names can arrive unsigned, and others nearby can still change the name you see.
 
 - The shield appears only on broadcast/channel messages, never on direct messages, and only when verification succeeded. Long-press a signed message to see **Signed · verified** in the context menu, then open **Message Details** for "Verified with the sender's key."
 - Unsigned messages show nothing — there is no warning. Direct messages, oversized broadcasts, and traffic from older firmware are all legitimately unsigned, so the absence of a shield does not indicate a problem. The radio drops broadcasts whose signature fails verification before they ever reach the app, so a shown signed message is verified by construction.
@@ -152,7 +152,7 @@ The message status row combines a short label, SF Symbol icon, and color. Color 
 
 ## Link Appearance
 
-Links in message bubbles — including URLs, Meshtastic channel links, and markdown `[text](url)` links — are styled with an underline and the design standards Link color (Blue 400). This makes links visually distinct from regular message text in both light and dark mode. Tapping a link opens it in the system browser (Safari on the standard/default setup), except for Meshtastic channel links and contact links in the exact `meshtastic.org/v/#...` or `www.meshtastic.org/v/#...` form, which open the appropriate in-app import flow. Meshtastic documentation links, including `meshtastic.org/docs/...`, continue to open in the system browser.
+Links in message bubbles — including URLs, Meshtastic channel links, and markdown `[text](url)` links — are styled with an underline and the design standards Link color (Blue 400). This makes links visually distinct from regular message text in both light and dark mode. Meshtastic channel links and contact links in the exact `meshtastic.org/v/#...` or `www.meshtastic.org/v/#...` form open the appropriate in-app import flow. Other web links, including `meshtastic.org/docs/...`, first ask **Open this link?** and show the website the link really goes to (a name in another script is shown in its `xn--` form); **Open** then opens it in the system browser. Phone numbers open the Phone app and e-mail addresses open Mail, which ask before calling or sending. Links to other apps don't open and are shown as plain text.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/messageText_link_dark.png">

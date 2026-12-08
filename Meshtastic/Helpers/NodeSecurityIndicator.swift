@@ -34,10 +34,10 @@ enum NodeSecurityIndicator: Equatable {
 		case .verified:
 			return (VerifiedContactIcon.symbolName, .green)
 		case .signed:
-			// The radio with a shield badge — vouched for by the radio over the mesh, as
-			// opposed to the person badge for a contact verified face to face. Green like
-			// .verified: both are a verified identity, and the glyph carries which route
-			// earned it. A muted color read as a weaker or partial state, which it is not.
+			// The radio with a shield badge — the radio checked that this node's packets are
+			// signed with its key, as opposed to the person badge for a contact verified face
+			// to face. It says nothing about the node's name. Green like .verified, and the
+			// glyph tells the two apart; a muted color read as a broken or partial state.
 			return (SignedNodeIcon.symbolName, .green)
 		case .publicKey:
 			return ("lock.fill", .green)

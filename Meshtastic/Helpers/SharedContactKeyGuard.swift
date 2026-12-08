@@ -20,6 +20,19 @@ extension SharedContact {
 		!user.publicKey.isEmpty
 	}
 
+	/// This contact without the flags that tell the radio how far to trust it.
+	///
+	/// Anyone can set `manually_verified` or `should_ignore` in a link. Passed on, the first marks
+	/// the key as checked in person (and firmware then refuses later key changes for that node),
+	/// the second blocks the node. Neither is the link's to decide, so every contact that came
+	/// from a link goes through here before it reaches the radio.
+	var withoutLinkTrustFlags: SharedContact {
+		var contact = self
+		contact.manuallyVerified = false
+		contact.shouldIgnore = false
+		return contact
+	}
+
 	/// How this contact's key stands against the key already held for the same node.
 	enum StoredKeyComparison: Equatable {
 		/// No key on file for this node, so importing establishes one.

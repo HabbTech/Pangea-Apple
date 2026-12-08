@@ -351,11 +351,67 @@ enum ProfileSync {
 
 	private static func route(to num: Int64, profile: ContactProfile) -> Route? {
 		let direct = existingUser(num: num, context: accessoryManager.context).map(canReachDirectly) ?? false
+		// A group card kept from before the group was held to `acceptsGroupCard` may not be
+		// theirs; its photo is not fetched from the group either.
+		let groupMaySpeak = profile.cardSource == .direct || !needsPrivateCard(num)
 		return ProfileRules.requestRoute(
 			canReachDirectly: direct,
 			theyMessagedMe: direct && theyHaveMessaged(num),
-			sharedGroup: currentGroup(of: profile)
+			sharedGroup: groupMaySpeak ? currentGroup(of: profile) : nil
 		)
+	}
+
+	/// Whether a card heard on group `index` under this number may be kept.
+	private static func mayTakeGroupCard(from num: Int64, in index: Int32) -> Bool {
+		let store = ProfileStore.shared
+		let profile = store.profile(num)
+		let key = groupKey(index)
+		return ProfileRules.acceptsGroupCard(
+			cardCamePrivately: profile?.cardSource == .direct,
+			savedContact: store.isContact(num),
+			privateChat: hasPrivateChat(num),
+			memberEvidence: ProfileRules.keptCardInGroup(profile, groupKey: key)
+				|| ProfileRules.answersMyCard(lastSent: key.flatMap { store.lastGroupSend($0) }, now: .now)
+				|| hasPosted(num, in: index, context: accessoryManager.context)
+		)
+	}
+
+	/// Saved to Contacts, or we've messaged privately: their card has to come from their key.
+	private static func needsPrivateCard(_ num: Int64) -> Bool {
+		ProfileStore.shared.isContact(num) || hasPrivateChat(num)
+	}
+
+	/// We've sent each other private messages, either way.
+	private static func hasPrivateChat(_ num: Int64) -> Bool {
+		iHaveMessaged(num) || theyHaveMessaged(num)
+	}
+
+	/// They've posted in this group. A channel has no member list, and that's the only
+	/// sign of membership it gives that everyone in it can also see.
+	/// Only a message they wrote counts (see `countsAsPost`).
+	static func hasPosted(_ num: Int64, in index: Int32, context: ModelContext) -> Bool {
+		// Comparing an optional relationship to nil in a #Predicate crashes SwiftData on iOS 26
+		// (see AppState.refreshBadgeCount), so their private messages on this index are skipped
+		// here, a page at a time.
+		var descriptor = FetchDescriptor<MessageEntity>(
+			predicate: #Predicate { $0.fromUser?.num == num && $0.channel == index },
+			sortBy: [SortDescriptor(\.messageId)]
+		)
+		descriptor.fetchLimit = 50
+		while let page = try? context.fetch(descriptor), !page.isEmpty {
+			if page.contains(where: countsAsPost) { return true }
+			descriptor.fetchOffset = (descriptor.fetchOffset ?? 0) + page.count
+		}
+		return false
+	}
+
+	/// A message to the whole group that they wrote and that reached us as itself. A reaction
+	/// isn't one: it takes a tap on someone else's message, not a word of their own. Nor is a
+	/// store-and-forward replay: the router that sends it picks the number it's under and when
+	/// it was said, so it shows only that the router has the group's key, not that they're in it
+	/// now. Their card is still kept when it answers mine (`answersMyCard`), or once they post live.
+	static func countsAsPost(_ message: MessageEntity) -> Bool {
+		message.toUser == nil && !message.isEmoji && !message.isStoreForwardMessage
 	}
 
 	/// The group I last heard their card on, if I'm still in that same group.
@@ -543,22 +599,23 @@ enum ProfileSync {
 		let store = ProfileStore.shared
 		let accepted: Bool
 		if case .group(let index) = route {
-			accepted = store.receivedCard(card, from: num, channel: index, groupKey: groupKey(index))
+			accepted = mayTakeGroupCard(from: num, in: index)
+				&& store.receivedCard(card, from: num, channel: index, groupKey: groupKey(index))
 		} else {
 			accepted = store.receivedCard(card, from: num, channel: nil)
 		}
 		guard accepted else {
-			// Their card came privately from their key, so this one can't replace it. It
-			// may still mean they changed something: ask them, privately, for the real one.
+			// The group can't speak for them (see `ProfileRules.acceptsGroupCard`). It may
+			// still mean they changed something: ask them, privately, for the real one.
 			// Whoever sent it, the answer can only come from their key.
 			// Everyone who heard it would ask at once, so the ask waits a while, and is
 			// checked again before it goes (their real card may have come meanwhile).
 			let user = existingUser(num: num, context: accessoryManager.context)
 			if ProfileRules.asksForCard(heard: card, stored: store.profile(num)?.card, canReachDirectly: user.map(canReachDirectly) ?? false) {
-				Logger.pangea.info("👤 [Profiles] Group card differs from their private one; asking them for it")
+				Logger.pangea.info("👤 [Profiles] Group card can't be kept; asking them for it privately")
 				schedule(.cardAsk(num), reason: .ask, delay: ProfileOutbox.ask, hint: card)
 			} else {
-				Logger.pangea.info("👤 [Profiles] Ignored a group card for someone whose private card I have")
+				Logger.pangea.info("👤 [Profiles] Ignored a group card the group can't vouch for")
 			}
 			return
 		}
@@ -941,6 +998,36 @@ enum ProfileRules {
 	/// ("index:name:key hash") must still be what that slot holds now.
 	static func isSameGroup(askedIn key: String?, now current: String?) -> Bool {
 		key != nil && key == current
+	}
+
+	/// Whether a card heard in a group may be kept for the node number it came under. Anyone
+	/// with a group's key can send under any node number, so the group speaks only for its
+	/// members, and never for someone whose card has to come from their own key: one whose
+	/// card already came privately, a saved contact, or someone I have private messages with
+	/// (a stock Meshtastic contact never sends a card at all).
+	/// `memberEvidence` is what a channel can show of membership: they posted in it, their
+	/// card was already kept from it, or the card answers mine, which just went to it (see
+	/// `answersMyCard`). That last one lets a newcomer take the members' cards back, though
+	/// none of their earlier posts reached the newcomer. It also means that for a short while
+	/// after my card goes to a group, anyone holding its key can get a card kept under a number
+	/// that is none of the three above.
+	static func acceptsGroupCard(cardCamePrivately: Bool, savedContact: Bool, privateChat: Bool, memberEvidence: Bool) -> Bool {
+		!cardCamePrivately && !savedContact && !privateChat && memberEvidence
+	}
+
+	/// A group card heard soon after my own card went to that group is taken as a member's card
+	/// back. False before I've sent one there, once the window has passed, or when the clock
+	/// now reads earlier than the send.
+	static func answersMyCard(lastSent: Date?, now: Date) -> Bool {
+		guard let lastSent else { return false }
+		let since = now.timeIntervalSince(lastSent)
+		return since >= 0 && since <= ProfileOutbox.groupCardBackWindow
+	}
+
+	/// Their card was already taken from this same group, so they counted as a member then. Keeps
+	/// them one after their posts are pruned or the chat is cleared.
+	static func keptCardInGroup(_ stored: ContactProfile?, groupKey current: String?) -> Bool {
+		stored?.cardSource == .group && isSameGroup(askedIn: stored?.lastGroupKey, now: current)
 	}
 
 	/// Whether a group card for someone whose card came privately from their key is worth
@@ -1522,6 +1609,9 @@ struct ProfileOutbox {
 	static let cardBack = 2.0...5.0
 	/// My card back to a group, spread out so a new member doesn't get every reply at once.
 	static let cardBackToGroup = 3.0...15.0
+	/// How long after my card goes to a group a card heard there counts as a member's card back:
+	/// the reply delay above, the spacing behind whatever else they had queued, and a few hops.
+	static let groupCardBackWindow: TimeInterval = 180
 	/// After editing my profile, to each person and group.
 	static let afterEdit = 1.0...10.0
 	/// Asking for a card: everyone who heard the same group card doesn't ask at the same moment.

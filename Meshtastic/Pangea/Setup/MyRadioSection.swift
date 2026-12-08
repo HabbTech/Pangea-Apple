@@ -148,6 +148,10 @@ struct MyRadioSection: View {
 		} footer: {
 			if forgetFailed {
 				Text("Couldn't disconnect from \(radioName). Try again.")
+			} else if reconnectFailed, let error = accessoryManager.lastConnectionError, AccessoryManager.isRefusal(error) {
+				// The radio was found, but Pangea didn't take it because the other radio's chats
+				// couldn't be saved first: the reason says what to do.
+				Text(error.localizedDescription)
 			} else if reconnectFailed {
 				Text("Couldn't find your radio. Make sure it's turned on, nearby, and not connected to another phone or computer.")
 			}

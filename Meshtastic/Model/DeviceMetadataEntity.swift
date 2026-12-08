@@ -32,7 +32,7 @@ final class DeviceMetadataEntity {
 
 	func update(from metadata: DeviceMetadata) {
 		time = Date()
-		deviceStateVersion = Int32(metadata.deviceStateVersion)
+		deviceStateVersion = Int32(truncatingIfNeeded: metadata.deviceStateVersion)
 		canShutdown = metadata.canShutdown
 		hasWifi = metadata.hasWifi_p
 		hasBluetooth = metadata.hasBluetooth_p
@@ -42,9 +42,16 @@ final class DeviceMetadataEntity {
 		positionFlags = Int32(truncatingIfNeeded: metadata.positionFlags)
 		excludedModules = Int32(truncatingIfNeeded: metadata.excludedModules)
 
-		let lastDotIndex = metadata.firmwareVersion.lastIndex(of: ".")
-		var version = metadata.firmwareVersion[...(lastDotIndex ?? String.Index(utf16Offset: 6, in: metadata.firmwareVersion))]
-		version = version.dropLast()
-		firmwareVersion = String(version)
+		firmwareVersion = Self.displayVersion(metadata.firmwareVersion)
+	}
+
+	/// The release part of a firmware version, "2.7.24" from "2.7.24.b246bcd": everything
+	/// before the last dot, or the first six characters when there is no dot. Any string is
+	/// safe here, since the radio's metadata can arrive from other nodes on the mesh.
+	static func displayVersion(_ raw: String) -> String {
+		if let lastDot = raw.lastIndex(of: ".") {
+			return String(raw[..<lastDot])
+		}
+		return String(raw.prefix(6))
 	}
 }

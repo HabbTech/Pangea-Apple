@@ -126,6 +126,9 @@ struct ESP32WifiOTASheet: View {
 						let data = try Data(contentsOf: binFileURL)
 						return Data(SHA256.hash(data: data))
 					}.value
+					// The radio rejects an image that does not match this hash, so checking it
+					// against the download record covers the bytes actually transferred.
+					try FirmwareIntegrity.shared.checkBeforeFlash(digest: sha256Digest, from: binFileURL)
 
 					Logger.services.debug("Requesting reboot for OTA with hash: \(sha256Digest as NSData)")
 
@@ -166,6 +169,11 @@ struct ESP32WifiOTASheet: View {
 			} catch OTAError.notAnIPv4Address {
 				Logger.services.error("📡 [ESP32 WiFi OTA] Failed: \(OTAError.missingIPv4Address, privacy: .public)")
 				ota.reportFailure(OTAError.missingIPv4Address)
+				if accessoryManager.otaInProgress {
+					releaseRadio()
+				}
+			} catch let error as FirmwareIntegrity.IntegrityError {
+				ota.reportFailure(error.localizedDescription)
 				if accessoryManager.otaInProgress {
 					releaseRadio()
 				}

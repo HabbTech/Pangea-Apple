@@ -62,6 +62,7 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPI
 		didConnect interfaceController: CPInterfaceController
 	) {
 		Logger.services.info("🚗 [CarPlay] Connected")
+		CarPlayIntentDonation.isCarPlayConnected = true
 		self.interfaceController = interfaceController
 		interfaceController.delegate = self
 
@@ -105,6 +106,7 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPI
 		didDisconnectInterfaceController interfaceController: CPInterfaceController
 	) {
 		Logger.services.info("🚗 [CarPlay] Disconnected")
+		CarPlayIntentDonation.isCarPlayConnected = false
 		endLiveActivity()
 		cancellables.removeAll()
 		donatedComposeIds.removeAll()
@@ -432,7 +434,8 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPI
 		// sender's DM badge — diverging from the in-app DM counts, which have
 		// always excluded channel traffic. (Checked in Swift, not the predicate:
 		// optional-relationship nil compares in #Predicate crash on iOS 26.)
-		for message in results where message.toUser != nil {
+		// A DM whose sender couldn't be confirmed isn't counted under their row either.
+		for message in results where message.toUser != nil && !message.unconfirmedSender {
 			if let num = message.fromUser?.num, nodeNumSet.contains(num) {
 				counts[num, default: 0] += 1
 			}
@@ -566,13 +569,16 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPI
 				message.read == false &&
 				message.admin == false &&
 				message.isEmoji == false &&
+				message.unconfirmedSender == false &&
 				message.fromUser?.num == nodeNum
 			},
 			sortBy: [SortDescriptor(\MessageEntity.messageTimestamp, order: .reverse)]
 		)
 		// Small batch + toUser filter in Swift (see channel variant): this donation
 		// must read back a DIRECT message — the sender's unread channel messages
-		// don't belong to this conversation.
+		// don't belong to this conversation. A DM whose sender couldn't be confirmed is never
+		// read out under their name; that is filtered in the fetch, so newer unconfirmed DMs
+		// can't fill the batch and hide an older confirmed one.
 		descriptor.fetchLimit = 5
 
 		guard let message = (try? context.fetch(descriptor))?.first(where: { $0.toUser != nil }),
@@ -657,13 +663,15 @@ class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate, CPI
 
 	/// Posts Communication Notifications for all unread messages so that tapping a
 	/// conversation in CarPlay triggers Siri to read them aloud — even for
-	/// messages that arrived before the CarPlay session started.
+	/// messages that arrived before the CarPlay session started. A DM whose sender
+	/// couldn't be confirmed is left out, so it is never read aloud under their name.
 	private func donateUnreadMessages() {
 		Task { @MainActor in
 			let context = PersistenceController.shared.context
 			var descriptor = FetchDescriptor<MessageEntity>(
 				predicate: #Predicate<MessageEntity> { message in
 					message.read == false && message.admin == false && message.isEmoji == false
+						&& message.unconfirmedSender == false
 				},
 				sortBy: [SortDescriptor(\.messageTimestamp, order: .reverse)]
 			)

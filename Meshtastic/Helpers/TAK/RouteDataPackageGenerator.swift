@@ -9,6 +9,7 @@
 //  inside a MissionPackageManifest v2 zip saved to the app's Documents folder.
 //
 
+import CryptoKit
 import Foundation
 import OSLog
 
@@ -69,9 +70,10 @@ enum RouteDataPackageGenerator {
 				hae = 0
 			}
 			// KML coordinate order is lon,lat,hae (opposite of CoT's lat,lon,hae).
-			// Format with `%g` to keep things compact and avoid locale-specific
-			// commas which would corrupt the comma-delimited triplet.
-			kmlCoords.append(String(format: "%g,%g,%g", locale: Locale(identifier: "en_US_POSIX"), lon, lat, hae))
+			// Fixed decimals in the POSIX locale, so no locale-specific commas corrupt the
+			// comma-delimited triplet. Seven places is about a centimetre; `%g` kept only six
+			// significant digits, which moved waypoints at longitudes past 100° by up to ~50 m.
+			kmlCoords.append(String(format: "%.7f,%.7f,%.1f", locale: Locale(identifier: "en_US_POSIX"), lon, lat, hae))
 		}
 
 		guard kmlCoords.count >= 2 else { return nil }
@@ -112,9 +114,9 @@ enum RouteDataPackageGenerator {
 		// routeUid comes from remote CoT XML so it must be treated as
 		// untrusted input. Use two separate sanitizations:
 		//   * `safeUid`        — strict alphanumeric/`-_.` form, used in
-		//                        file names and the temp directory path so
-		//                        a malicious UID can't escape to ../../ or
-		//                        include filesystem-illegal characters.
+		//                        file names so a malicious UID can't escape
+		//                        to ../../ or include filesystem-illegal
+		//                        characters.
 		//   * `escapedManifestUid` — XML-escaped form for embedding inside
 		//                        the manifest's attribute value, so `&`,
 		//                        `<`, `>`, `"`, `'` don't break the XML.
@@ -137,68 +139,75 @@ enum RouteDataPackageGenerator {
 		</MissionPackageManifest>
 		"""
 
-		// Create temp directory with KML + manifest, then zip via NSFileCoordinator
-		let fileManager = FileManager.default
-		let tempDir = fileManager.temporaryDirectory.appendingPathComponent("route_pkg_\(safeUid)")
-
-		do {
-			if fileManager.fileExists(atPath: tempDir.path) {
-				try fileManager.removeItem(at: tempDir)
-			}
-			try fileManager.createDirectory(at: tempDir, withIntermediateDirectories: true)
-
-			try result.kml.write(to: tempDir.appendingPathComponent(kmlFileName), atomically: true, encoding: .utf8)
-			try manifest.write(to: tempDir.appendingPathComponent("manifest.xml"), atomically: true, encoding: .utf8)
-
-			// Create zip using NSFileCoordinator (same pattern as TAKDataPackageGenerator)
-			var zipData: Data?
-			var coordinatorError: NSError?
-			let coordinator = NSFileCoordinator()
-
-			coordinator.coordinate(readingItemAt: tempDir, options: .forUploading, error: &coordinatorError) { zipURL in
-				zipData = try? Data(contentsOf: zipURL)
-			}
-
-			try? fileManager.removeItem(at: tempDir)
-
-			if let coordinatorError {
-				Logger.tak.error("Route zip coordinator error: \(coordinatorError.localizedDescription)")
-				return nil
-			}
-			guard let data = zipData else {
-				Logger.tak.error("Route zip data was nil")
-				return nil
-			}
-
-			return (zipFileName, data)
-		} catch {
-			Logger.tak.error("Route data package generation failed: \(error.localizedDescription)")
-			try? fileManager.removeItem(at: tempDir)
-			return nil
-		}
+		// The manifest where TAK apps look for it, the KML at the path it names.
+		let zipData = TAKZipWriter.archive([
+			.init(path: "MANIFEST/manifest.xml", data: Data(manifest.utf8)),
+			.init(path: kmlFileName, data: Data(result.kml.utf8))
+		])
+		return (zipFileName, zipData)
 	}
 
 	// MARK: - Save to Documents
 
-	/// Save a data package zip to Documents/TAK Routes/. Returns the file URL on success.
-	static func saveToDocuments(fileName: String, zipData: Data) -> URL? {
+	/// The most route packages kept in TAK Routes. Anyone on the channel can send routes, each
+	/// with its own name, so without a limit they'd fill the device; the oldest go first.
+	static let maxSavedRoutes = 50
+
+	/// Documents/TAK Routes/, where received routes are saved for import into iTAK.
+	static var routesFolder: URL? {
+		FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+			.appendingPathComponent("TAK Routes", isDirectory: true)
+	}
+
+	/// Save a data package zip to Documents/TAK Routes/ (or `folder`), keeping at most
+	/// `maxSavedRoutes`. Returns the file URL on success.
+	static func saveToDocuments(fileName: String, zipData: Data, folder: URL? = routesFolder) -> URL? {
 		let fileManager = FileManager.default
-		guard let documentsDir = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+		guard let routesDir = folder else {
 			Logger.tak.error("Could not get Documents directory")
 			return nil
 		}
 
-		let routesDir = documentsDir.appendingPathComponent("TAK Routes")
 		do {
 			try fileManager.createDirectory(at: routesDir, withIntermediateDirectories: true)
 			let fileURL = routesDir.appendingPathComponent(fileName)
 			try zipData.write(to: fileURL)
+			pruneSavedRoutes(in: routesDir, keeping: maxSavedRoutes)
 			return fileURL
 		} catch {
 			Logger.tak.error("Failed to save route data package: \(error.localizedDescription)")
 			return nil
 		}
 	}
+
+	/// Deletes the oldest route packages past `limit`.
+	static func pruneSavedRoutes(in folder: URL, keeping limit: Int) {
+		let fileManager = FileManager.default
+		let keys: [URLResourceKey] = [.contentModificationDateKey]
+		guard let files = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+			return
+		}
+		let packages = files.filter { $0.pathExtension.lowercased() == "zip" }
+		guard packages.count > limit else { return }
+		func modified(_ url: URL) -> Date {
+			(try? url.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast
+		}
+		let oldestFirst = packages.sorted { modified($0) < modified($1) }
+		for url in oldestFirst.prefix(packages.count - limit) {
+			try? fileManager.removeItem(at: url)
+		}
+		Logger.tak.info("Removed \(packages.count - limit) old route package(s) from TAK Routes")
+	}
+
+	/// Clear App Data.
+	static func removeSavedRoutes() {
+		guard let folder = routesFolder else { return }
+		try? FileManager.default.removeItem(at: folder)
+	}
+
+	/// "Route Received" notifications allowed so far. Routes past the limit are still saved,
+	/// just without a notification, so a flood of routes can't flood the lock screen.
+	@MainActor static var notificationLimiter = RouteNotificationLimiter(limit: 3, window: 10 * 60)
 
 	// MARK: - Helpers
 
@@ -210,7 +219,8 @@ enum RouteDataPackageGenerator {
 	/// Pull `<element ... name="value">` or `<element ... name='value'>` from
 	/// the first element matching `element`. Supports either quote style and
 	/// arbitrary attribute order. Returns nil when the element / attribute
-	/// is missing.
+	/// is missing. The value comes back as text, entities decoded (`A&amp;B` is
+	/// `A&B`), so it's escaped once when written out again, not twice.
 	static func attributeValue(in xml: String, on element: String, named attribute: String) -> String? {
 		// Find the opening tag for the element.
 		let openTagPattern = #"<"# + element + #"\b[^>]*>"#
@@ -230,7 +240,7 @@ enum RouteDataPackageGenerator {
 			  let valueRange = Range(attrMatch.range(at: 2), in: tag) else {
 			return nil
 		}
-		return String(tag[valueRange])
+		return String(tag[valueRange]).xmlUnescaped
 	}
 
 	/// Reduce a string to characters safe for use as a file name on
@@ -238,8 +248,15 @@ enum RouteDataPackageGenerator {
 	/// directory traversal sequences, NUL bytes, and other shell-sensitive
 	/// characters are collapsed to `_`. A `route` placeholder is returned
 	/// if the sanitized result is empty.
+	///
+	/// ASCII letters and digits only: then a character is a byte, so the length cap below holds
+	/// in bytes too. Any letter would let one character carry hundreds of combining marks.
+	///
+	/// When anything was replaced, collapsed, trimmed or cut, the name ends in the first 8 hex
+	/// digits of the UID's SHA-256: two UIDs that differ only there (two Cyrillic names of the
+	/// same length, or `a/b` and `a:b`) would otherwise share a file and replace each other.
 	static func sanitizeForFilename(_ input: String) -> String {
-		let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
+		let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
 		var out = String(input.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
 		// Collapse runs of `.` so we never create `..` or `...` directory
 		// traversal segments, and trim leading dots so the result isn't a
@@ -248,15 +265,39 @@ enum RouteDataPackageGenerator {
 			out = out.replacingOccurrences(of: "..", with: "_")
 		}
 		out = out.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-		return out.isEmpty ? "route" : out
+		// File names are limited to 255 bytes; a UID is never meaningfully that long.
+		let maxLength = 100
+		if out.unicodeScalars.elementsEqual(input.unicodeScalars), out.count <= maxLength {
+			return out.isEmpty ? "route" : out
+		}
+		let hash = SHA256.hash(data: Data(input.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+		let kept = String(out.prefix(maxLength - hash.count - 1))
+		return (kept.isEmpty ? "route" : kept) + "-" + hash
 	}
 
+	/// Also drops characters XML can't carry, so a route name from the mesh can't make the
+	/// KML or manifest unreadable.
 	private static func escapeXml(_ string: String) -> String {
-		string
-			.replacingOccurrences(of: "&", with: "&amp;")
-			.replacingOccurrences(of: "<", with: "&lt;")
-			.replacingOccurrences(of: ">", with: "&gt;")
-			.replacingOccurrences(of: "\"", with: "&quot;")
-			.replacingOccurrences(of: "'", with: "&apos;")
+		string.xmlEscaped
+	}
+}
+
+/// At most `limit` notifications in any `window`.
+struct RouteNotificationLimiter {
+	let limit: Int
+	let window: TimeInterval
+	private var recent: [Date] = []
+
+	init(limit: Int, window: TimeInterval) {
+		self.limit = limit
+		self.window = window
+	}
+
+	/// Whether a notification may go out at `now`; counts it if so.
+	mutating func allow(at now: Date = Date()) -> Bool {
+		recent.removeAll { now.timeIntervalSince($0) >= window || $0 > now }
+		guard recent.count < limit else { return false }
+		recent.append(now)
+		return true
 	}
 }

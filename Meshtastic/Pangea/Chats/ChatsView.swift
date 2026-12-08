@@ -538,7 +538,10 @@ struct ChatRowModel: Equatable {
 			}
 			return ChatRowModel(title: GroupChats.displayName(channel), preview: preview, date: date(last), unread: unread, avatar: everyone ? .everyone : .group(key: ChatIconStore.key(for: channel)))
 		case .dm(let user):
-			let preview = last?.messagePayload ?? String(localized: "Say hello")
+			// A message whose sender couldn't be confirmed isn't shown under their name and photo.
+			let preview = last?.unconfirmedSender == true
+				? String(localized: "Unverified message")
+				: last?.messagePayload ?? String(localized: "Say hello")
 			return ChatRowModel(title: name(user), preview: preview, date: date(last), unread: unread, avatar: .person(num: user.num, shortName: user.shortName))
 		}
 	}

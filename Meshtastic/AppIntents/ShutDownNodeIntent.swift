@@ -10,6 +10,8 @@ import AppIntents
 
 struct ShutDownNodeIntent: AppIntent {
 	static let title: LocalizedStringResource = "Shut Down"
+	// Changes the radio or its settings, so not from a locked phone.
+	static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
 	static let description: IntentDescription = "Send a shutdown to the node you are connected to"
 

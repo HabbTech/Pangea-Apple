@@ -92,6 +92,7 @@ enum SettingsListSection: Int, CaseIterable, Hashable {
 	case radioConfiguration
 	case deviceConfiguration
 	case configure
+	case backupRestore
 	case logging
 	case developers
 
@@ -106,6 +107,8 @@ enum SettingsListSection: Int, CaseIterable, Hashable {
 			return String(localized: "Device Configuration", comment: "Settings list section")
 		case .configure:
 			return String(localized: "Configure", comment: "Settings list section")
+		case .backupRestore:
+			return String(localized: "Backup & Restore", comment: "Settings list section")
 		case .logging:
 			return String(localized: "Logging", comment: "Settings list section")
 		case .developers:

@@ -81,6 +81,8 @@ func routeSettings(path: String) {
 
 The `rawValue` init already handles this automatically for `String`-backed enums — no additional code needed.
 
+A new screen opens from a link only in Expert Mode. If standard mode's Settings list shows it, add it to `Router.standardModeLinkDestinations`; if it belongs in the Developers section, add it to `Router.developerLinkDestinations`.
+
 Document the new URL in `docs/developer/deep-links.md`.
 
 ## 5. Add Logging
