@@ -165,9 +165,21 @@ struct OnboardingNavigationTests {
 		)
 	}
 
+	@Test func welcomeAsksStandardOrExpertFirst() {
+		for status in [UNAuthorizationStatus.notDetermined, .authorized] {
+			let step = nextStep(
+				after: nil,
+				notificationStatus: status,
+				criticalAlertSetting: .notSupported,
+				locationStatus: .authorizedAlways
+			)
+			#expect(step == .expertMode)
+		}
+	}
+
 	@Test func startRoutesToNotificationsWhenNotificationsUnknown() {
 		let step = nextStep(
-			after: nil,
+			after: .expertMode,
 			notificationStatus: .notDetermined,
 			criticalAlertSetting: .notSupported,
 			locationStatus: .authorizedAlways
@@ -177,7 +189,7 @@ struct OnboardingNavigationTests {
 
 	@Test func startRoutesToLocationWhenNotificationsKnownAndLocationDenied() {
 		let step = nextStep(
-			after: nil,
+			after: .expertMode,
 			notificationStatus: .authorized,
 			criticalAlertSetting: .enabled,
 			locationStatus: .denied
@@ -187,7 +199,7 @@ struct OnboardingNavigationTests {
 
 	@Test func startRoutesToBluetoothWhenLocationAuthorized() {
 		let step = nextStep(
-			after: nil,
+			after: .expertMode,
 			notificationStatus: .authorized,
 			criticalAlertSetting: .enabled,
 			locationStatus: .authorizedWhenInUse

@@ -372,51 +372,81 @@ struct DeviceOnboarding: View {
 	}
 	
 	var expertModeView: some View {
-		VStack {
+		VStack(spacing: 0) {
 			ScrollView(.vertical) {
-				VStack {
-					Text("Expert Mode")
+				VStack(spacing: 20) {
+					Text("How will you use Pangea?")
 						.font(.largeTitle.bold())
 						.multilineTextAlignment(.center)
 						.fixedSize(horizontal: false, vertical: true)
-				}
-				.padding(.horizontal)
-				VStack(alignment: .leading, spacing: 16) {
-					makeRow(
-						icon: "person",
-						title: String(localized: "Standard User"),
-						subtitle: String(localized: "You use Pangea for messaging, sharing locations, and staying connected. You don't need to adjust radio or device settings.")
+						.padding(.top)
+					modeChoice(
+						expert: false,
+						icon: "message",
+						title: String(localized: "Standard"),
+						subtitle: String(localized: "Chat, share your location and stay in touch. We set up your radio for you, with no technical settings.")
 					)
-					makeRow(
+					modeChoice(
+						expert: true,
 						icon: "wrench.and.screwdriver",
-						title: String(localized: "Advanced User"),
-						subtitle: String(localized: "You configure LoRa parameters, MQTT, serial modules, and other device-level settings. You understand mesh networking concepts.")
+						title: String(localized: "Expert"),
+						subtitle: String(localized: "Everything in Standard, plus the node list, connection details and every radio and module setting.")
 					)
-					makeRow(
-						icon: "eye.slash",
-						title: String(localized: "Hidden Options"),
-						subtitle: String(localized: "Some settings are hidden when Expert Mode is off. They are still available — just tucked away to keep the interface clean for everyday use.")
-					)
-					makeRow(
-						icon: "hand.tap",
-						title: String(localized: "Change Anytime"),
-						subtitle: String(localized: "Go to Settings → App Settings to toggle Expert Mode on or off at any time.")
-					)
+					Text("You can change this anytime in Settings → App Settings.")
+						.font(.footnote)
+						.foregroundStyle(.secondary)
+						.multilineTextAlignment(.center)
+						.fixedSize(horizontal: false, vertical: true)
 				}
-				.padding()
+				.frame(maxWidth: 500)
+				.padding(.horizontal)
+				.frame(maxWidth: .infinity)
 			}
-			Spacer()
-			Button {
-				Task {
-					await goToNextStep(after: .expertMode)
-				}
-			} label: {
-				Text("Continue")
-					.frame(maxWidth: 400)
-			}
-			.capsuleButtonStyle()
-			.padding(.bottom)
 		}
+	}
+
+	/// One of the two choices on the mode screen. Tapping it sets Expert Mode and moves on.
+	func modeChoice(expert: Bool, icon: String, title: String, subtitle: String) -> some View {
+		Button {
+			UserDefaults.expertModeEnabled = expert
+			Task {
+				await goToNextStep(after: .expertMode)
+			}
+		} label: {
+			HStack(alignment: .center, spacing: 16) {
+				Image(systemName: icon)
+					.font(.title2)
+					.foregroundStyle(Color.accentColor)
+					.frame(width: 36)
+					.accessibilityHidden(true)
+				VStack(alignment: .leading, spacing: 4) {
+					Text(title)
+						.font(.headline)
+						.foregroundStyle(.primary)
+					Text(subtitle)
+						.font(.subheadline)
+						.foregroundStyle(.secondary)
+						.fixedSize(horizontal: false, vertical: true)
+				}
+				.multilineTextAlignment(.leading)
+				Spacer(minLength: 0)
+				Image(systemName: "chevron.right")
+					.font(.footnote.weight(.semibold))
+					.foregroundStyle(.tertiary)
+					.accessibilityHidden(true)
+			}
+			.padding()
+			.frame(maxWidth: .infinity, minHeight: 44)
+			.background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+			.overlay(
+				RoundedRectangle(cornerRadius: 16, style: .continuous)
+					.strokeBorder(Color(.separator), lineWidth: 0.5)
+			)
+			.contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+		}
+		.buttonStyle(.plain)
+		.accessibilityElement(children: .combine)
+		.accessibilityAddTraits(.isButton)
 	}
 
 	var pairRadioView: some View {
@@ -545,6 +575,9 @@ struct DeviceOnboarding: View {
 	) -> SetupGuide? {
 		switch step {
 		case .none:
+			// Standard or Expert comes first; the rest of setup is the same for both.
+			return .expertMode
+		case .expertMode:
 			if notificationStatus == .notDetermined && criticalAlertSetting == .notSupported {
 				return .notifications
 			}
@@ -562,7 +595,7 @@ struct DeviceOnboarding: View {
 		case .bluetooth:
 			return .pairRadio
 		// No longer part of the standard flow.
-		case .localNetwork, .siri, .expertMode:
+		case .localNetwork, .siri:
 			return .pairRadio
 		case .pairRadio:
 			return .profile
