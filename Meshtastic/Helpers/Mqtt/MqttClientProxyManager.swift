@@ -30,6 +30,12 @@ class MqttClientProxyManager {
 	var topics: [String] = []
 	var debugLog = false
 
+	/// Whether the radio asks the phone to carry its MQTT traffic. Only then should the app
+	/// talk to a broker on its own; saving other settings must not open a connection.
+	static func usesClientProxy(_ node: NodeInfoEntity) -> Bool {
+		(node.mqttConfig?.enabled ?? false) && (node.mqttConfig?.proxyToClientEnabled ?? false)
+	}
+
 	func connectFromConfigSettings(node: NodeInfoEntity) {
 		let originalAddress = node.mqttConfig?.address ?? "mqtt.meshtastic.org"
 		let defaultServerAddress = "mqtt.meshtastic.org"

@@ -350,7 +350,11 @@ struct Channels: View {
 								channelRole	= 2
 								hasChanges = false
 							}
-							accessoryManager.mqttManager.connectFromConfigSettings(node: node)
+							// Reconnect so the new channel's topics are subscribed, but only for a radio
+							// that uses the phone for MQTT.
+							if MqttClientProxyManager.usesClientProxy(node) {
+								accessoryManager.mqttManager.connectFromConfigSettings(node: node)
+							}
 						}
 					} label: {
 						Label("Save", systemImage: "square.and.arrow.down")

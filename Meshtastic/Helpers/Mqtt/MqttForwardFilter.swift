@@ -28,6 +28,16 @@ enum MqttForwardDecision: Equatable {
 /// anything uncertain forwards unchanged, exactly as before the filter existed.
 enum MqttForwardFilter {
 
+	/// The largest broker message worth reading. A real ServiceEnvelope is well under a
+	/// kilobyte, since the packet inside has to fit a LoRa frame; anything far bigger
+	/// can only be junk, and decoding it costs time on the main thread.
+	static let maxPayloadBytes = 16 * 1024
+
+	/// Whether a broker message is small enough to be decoded at all.
+	static func isWithinSizeLimit(_ byteCount: Int) -> Bool {
+		byteCount <= maxPayloadBytes
+	}
+
 	/// - Parameters:
 	///   - envelope:  the already-parsed ServiceEnvelope (unparseable bytes are
 	///                forwarded at the call site, before this runs).

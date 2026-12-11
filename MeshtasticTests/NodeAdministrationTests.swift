@@ -22,6 +22,8 @@ struct NodeAdministrationTests {
 
 	/// The connected node's number — admin responses are addressed to it.
 	private static let myNum: Int64 = 0x0BEEF
+	/// The key every seeded node is known by; remote replies arrive sealed with it.
+	private static let nodeKey = Data(repeating: 0x5A, count: 32)
 
 	private func freshMesh() throws -> (MeshPackets, ModelContainer) {
 		let container = try ModelContainer(
@@ -37,6 +39,12 @@ struct NodeAdministrationTests {
 		node.id = num
 		node.num = num
 		context.insert(node)
+		let user = UserEntity()
+		user.num = num
+		user.userId = num.toHex()
+		user.publicKey = Self.nodeKey
+		context.insert(user)
+		node.user = user
 		try context.save()
 	}
 
@@ -64,6 +72,11 @@ struct NodeAdministrationTests {
 		packet.decoded.portnum = .adminApp
 		packet.decoded.payload = try message.serializedData()
 		packet.decoded.requestID = requestID
+		if num != Self.myNum {
+			// As the radio hands over a reply it decrypted with the node's key.
+			packet.pkiEncrypted = true
+			packet.publicKey = Self.nodeKey
+		}
 		return packet
 	}
 
@@ -123,9 +136,9 @@ struct NodeAdministrationTests {
 		#expect(node.hasBeenAdministered)
 	}
 
-	@Test func metadataResponseWithPasskeyMarksUnknownNode() async throws {
-		// A metadata response is the first admin exchange when selecting a remote node,
-		// and its handler creates the node if it has never been heard.
+	@Test func metadataResponseFromUnknownNodeIsIgnored() async throws {
+		// A node never heard has no key on file, so its reply can't be checked and is dropped
+		// rather than creating the node. Remote admin needs the node's key to send anyway.
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x33CC44
 
@@ -137,8 +150,8 @@ struct NodeAdministrationTests {
 
 		await mesh.adminAppPacket(packet: try adminPacket(from: num, message: admin), connectedNodeNum: Self.myNum)
 
-		let node = try fetchNode(num: num, in: container)
-		#expect(node.hasBeenAdministered)
+		let context = ModelContext(container)
+		#expect(try context.fetch(FetchDescriptor<NodeInfoEntity>(predicate: #Predicate { $0.num == num })).isEmpty)
 	}
 
 	@Test func responseWithoutPasskeyDoesNotMark() async throws {
@@ -193,6 +206,8 @@ struct NodeAdministrationTests {
 		config.device = Config.DeviceConfig()
 		admin.setConfig = config
 
+		// The radio's replies count only for a request this app recorded.
+		MeshPackets.noteAdminRequestSent(to: Self.myNum, packetId: 4242, expecting: .config(.deviceConfig))
 		await mesh.adminAppPacket(packet: try ownRadioPacket(admin), connectedNodeNum: Self.myNum)
 		let afterSet = try fetchNode(num: Self.myNum, in: container)
 		#expect(!afterSet.hasBeenAdministered)
@@ -381,6 +396,8 @@ private actor SessionPasskeyMockConnection: Connection {
 struct RemoteAdminSessionPasskeyTests {
 
 	private static let myNum: Int64 = 0x0C0FFEE
+	/// The key every seeded node is known by; remote replies arrive sealed with it.
+	private static let nodeKey = Data(repeating: 0x5A, count: 32)
 
 	private func freshMesh() throws -> (MeshPackets, ModelContainer) {
 		let container = try ModelContainer(
@@ -401,6 +418,7 @@ struct RemoteAdminSessionPasskeyTests {
 		user.userId = num.toHex()
 		user.longName = "Node \(num.toHex())"
 		user.shortName = "ND"
+		user.publicKey = Self.nodeKey
 		context.insert(user)
 		node.user = user
 		try context.save()
@@ -428,6 +446,11 @@ struct RemoteAdminSessionPasskeyTests {
 		packet.decoded.portnum = .adminApp
 		packet.decoded.payload = try admin.serializedData()
 		packet.decoded.requestID = requestID
+		if num != Self.myNum {
+			// As the radio hands over a reply it decrypted with the node's key.
+			packet.pkiEncrypted = true
+			packet.publicKey = Self.nodeKey
+		}
 		return packet
 	}
 
@@ -522,6 +545,8 @@ struct RemoteAdminSessionPasskeyTests {
 struct RemoteAdminReplyStorageTests {
 
 	private static let myNum: Int64 = 0x0C0DE5
+	/// The key every seeded node is known by; remote replies arrive sealed with it.
+	private static let nodeKey = Data(repeating: 0x5A, count: 32)
 
 	private func freshMesh() throws -> (MeshPackets, ModelContainer) {
 		let container = try ModelContainer(
@@ -543,6 +568,7 @@ struct RemoteAdminReplyStorageTests {
 		user.userId = num.toHex()
 		user.longName = "Node \(num.toHex())"
 		user.shortName = "ND"
+		user.publicKey = Self.nodeKey
 		context.insert(user)
 		node.user = user
 		try context.save()
@@ -573,6 +599,10 @@ struct RemoteAdminReplyStorageTests {
 		packet.decoded.requestID = requestID
 		if num == Self.myNum {
 			packet.transportMechanism = .transportInternal
+		} else {
+			// As the radio hands over a reply it decrypted with the node's key.
+			packet.pkiEncrypted = true
+			packet.publicKey = Self.nodeKey
 		}
 		return packet
 	}
@@ -605,7 +635,7 @@ struct RemoteAdminReplyStorageTests {
 		admin.getRingtoneResponse = tune
 
 		await mesh.adminAppPacket(
-			packet: try reply(from: Self.myNum, requestID: 0x5E5602, admin: admin, expecting: nil),
+			packet: try reply(from: Self.myNum, requestID: 0x5E5602, admin: admin, expecting: .ringtone),
 			connectedNodeNum: Self.myNum
 		)
 
@@ -641,7 +671,7 @@ struct RemoteAdminReplyStorageTests {
 		admin.sessionPasskey = Data([0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28])
 
 		await mesh.adminAppPacket(
-			packet: try reply(from: Self.myNum, requestID: 0x5E5610, admin: admin, expecting: nil),
+			packet: try reply(from: Self.myNum, requestID: 0x5E5610, admin: admin, expecting: .cannedMessages),
 			connectedNodeNum: Self.myNum
 		)
 
@@ -692,7 +722,7 @@ struct RemoteAdminReplyStorageTests {
 		admin.getRingtoneResponse = fits + "👍" + String(repeating: "c", count: 10_000)
 
 		await mesh.adminAppPacket(
-			packet: try reply(from: Self.myNum, requestID: 0x5E5613, admin: admin, expecting: nil),
+			packet: try reply(from: Self.myNum, requestID: 0x5E5613, admin: admin, expecting: .ringtone),
 			connectedNodeNum: Self.myNum
 		)
 

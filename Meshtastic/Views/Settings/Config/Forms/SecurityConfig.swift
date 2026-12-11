@@ -192,6 +192,14 @@ struct SecurityConfig: View {
 	var body: some View {
 		MetadataConfigForm(
 			node: node, title: "Security", overlay: Self.overlay(node: node),
+			normalize: { loaded in
+				// A remote radio never sends its private key, so one stored for it did not come
+				// from it. Start blank: only a key typed here is ever sent to a remote node.
+				guard node?.num != accessoryManager.activeDeviceNum else { return loaded }
+				var config = loaded
+				config.privateKey = Data()
+				return config
+			},
 			canSave: { !$0.dropsPrivateKey(knownPublicKey: node?.user?.publicKey) },
 			request: accessoryManager.requestSecurityConfig,
 			save: { config, from, to in

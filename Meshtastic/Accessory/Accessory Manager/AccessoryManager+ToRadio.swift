@@ -31,12 +31,13 @@ extension AccessoryManager {
 	/// the reply (which can arrive before `send` returns) is recognised as one this app asked for.
 	/// Only get requests are recorded, each with the kind of reply it asks for; set, edit, reboot
 	/// and the rest get just a routing ack, so a record for them would only be left open.
-	/// Messages to the connected radio aren't recorded: its replies are taken as the radio's own.
+	/// Requests to the connected radio are recorded too: a packet off the mesh can carry the
+	/// radio's number, and older firmware doesn't mark where a packet came from, so the radio's
+	/// own replies are only taken for requests the app made.
 	func noteSentAdminRequest(_ data: ToRadio) {
 		guard case .packet(let packet) = data.payloadVariant,
 			  case .decoded(let decoded) = packet.payloadVariant,
 			  decoded.portnum == .adminApp,
-			  Int64(packet.to) != activeDeviceNum,
 			  let request = try? AdminMessage(serializedBytes: decoded.payload),
 			  let expected = MeshPackets.ExpectedAdminReply(request: request) else { return }
 		MeshPackets.noteAdminRequestSent(to: Int64(packet.to), packetId: packet.id, expecting: expected)

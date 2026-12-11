@@ -20,12 +20,12 @@ import SwiftProtobuf
 // incompatible with the version of SwiftProtobuf to which you are linking.
 // Please ensure that you are building against the same version of the API
 // that was used to generate this file.
-fileprivate struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobuf.ProtobufAPIVersionCheck {
+fileprivate nonisolated struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobuf.ProtobufAPIVersionCheck {
   struct _2: SwiftProtobuf.ProtobufAPIVersion_2 {}
   typealias Version = _2
 }
 
-public struct SerialHalCommand: Sendable {
+public nonisolated struct SerialHalCommand: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -46,7 +46,7 @@ public struct SerialHalCommand: Sendable {
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
-  public enum TypeEnum: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public nonisolated enum TypeEnum: SwiftProtobuf.Enum, Swift.CaseIterable {
     public typealias RawValue = Int
     case unset // = 0
     case pinMode // = 1
@@ -107,7 +107,7 @@ public struct SerialHalCommand: Sendable {
   public init() {}
 }
 
-public struct SerialHalResponse: Sendable {
+public nonisolated struct SerialHalResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
@@ -132,7 +132,7 @@ public struct SerialHalResponse: Sendable {
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
-  public enum Result: SwiftProtobuf.Enum, Swift.CaseIterable {
+  public nonisolated enum Result: SwiftProtobuf.Enum, Swift.CaseIterable {
     public typealias RawValue = Int
     case ok // = 0
     case error // = 1
@@ -179,9 +179,9 @@ public struct SerialHalResponse: Sendable {
 
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
-fileprivate let _protobuf_package = "meshtastic"
+fileprivate nonisolated let _protobuf_package = "meshtastic"
 
-extension SerialHalCommand: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+nonisolated extension SerialHalCommand: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SerialHalCommand"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transaction_id\0\u{1}type\0\u{1}pin\0\u{1}value\0\u{1}mode\0\u{1}data\0")
 
@@ -236,11 +236,11 @@ extension SerialHalCommand: SwiftProtobuf.Message, SwiftProtobuf._MessageImpleme
   }
 }
 
-extension SerialHalCommand.TypeEnum: SwiftProtobuf._ProtoNameProviding {
+nonisolated extension SerialHalCommand.TypeEnum: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0UNSET\0\u{1}PIN_MODE\0\u{1}DIGITAL_WRITE\0\u{1}DIGITAL_READ\0\u{1}ATTACH_INTERRUPT\0\u{1}DETACH_INTERRUPT\0\u{1}SPI_TRANSFER\0\u{1}NOOP\0")
 }
 
-extension SerialHalResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+nonisolated extension SerialHalResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SerialHalResponse"
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}transaction_id\0\u{1}result\0\u{1}value\0\u{1}data\0\u{1}error\0")
 
@@ -290,6 +290,6 @@ extension SerialHalResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplem
   }
 }
 
-extension SerialHalResponse.Result: SwiftProtobuf._ProtoNameProviding {
+nonisolated extension SerialHalResponse.Result: SwiftProtobuf._ProtoNameProviding {
   public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0OK\0\u{1}ERROR\0\u{1}BAD_REQUEST\0\u{1}UNSUPPORTED\0")
 }

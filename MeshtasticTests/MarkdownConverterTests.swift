@@ -364,4 +364,22 @@ struct MarkdownConverterTests {
 		// Front matter stripped
 		#expect(!html.contains("title: Test"))
 	}
+
+	// MARK: - Footnotes stay off
+
+	/// cmark-gfm 0.29.0.gfm.13 has a use-after-free in footnote reference parsing.
+	/// It only runs when footnotes are enabled, so the converter must keep treating
+	/// footnote syntax as plain text.
+	@Test func footnoteSyntaxIsNotParsedAsFootnotes() {
+		let input = """
+		Release note[^1] and another[^a][^b].
+
+		[^1]: First note
+		[^a]: Second note
+		"""
+		let html = MarkdownConverter.convert(input)
+		#expect(!html.contains("footnote"))
+		#expect(!html.contains("fnref"))
+		#expect(html.contains("[^1]"))
+	}
 }

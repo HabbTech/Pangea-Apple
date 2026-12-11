@@ -381,22 +381,39 @@ actor MeshPackets {
 		!packet.viaMqtt && packet.transportMechanism == .transportInternal
 	}
 
+	/// For a reply from a remote node: whether the radio decrypted it with the key we hold for
+	/// that node. The firmware sets `pkiEncrypted` and the sender's key only on a packet sealed
+	/// to us with that key. A channel packet, which anyone with the channel key can make with
+	/// any `from`, has neither. A packet from MQTT is not taken: there the fields are only as
+	/// good as whoever published it.
+	nonisolated static func sealedByStoredKey(_ packet: MeshPacket, storedPublicKey: Data?) -> Bool {
+		guard packet.pkiEncrypted, !packet.viaMqtt,
+			  let storedPublicKey, storedPublicKey.count == 32 else { return false }
+		return packet.publicKey == storedPublicKey
+	}
+
 	/// Whether an admin response may be stored. Anyone on a shared channel can send an admin
-	/// response with any `from`, so one is only taken when it comes from the connected radio
-	/// itself, or is addressed to us and answers an admin request this app sent to that node:
-	/// same node, same id, and the kind of reply that request asks for (a lora config request
-	/// is never answered by a security config). A request is answered once: a second reply
-	/// with the same id is dropped, so a copy sent after the real one can't overwrite it.
-	/// Packet ids travel in the clear, so someone who hears a request can still race the real
-	/// reply with one of the same kind; this does not authenticate the sender.
+	/// response with any `from`, so one is only taken when it answers an admin request this app
+	/// sent to that node: same node, same id, and the kind of reply that request asks for (a
+	/// lora config request is never answered by a security config). A request is answered once:
+	/// a second reply with the same id is dropped, so a copy sent after the real one can't
+	/// overwrite it.
+	/// The connected radio's replies must also have been made on the radio. Requests to it never
+	/// go over the air, so nobody on the mesh learns their ids.
+	/// A remote node's reply must also be addressed to us and sealed with the public key we hold
+	/// for it (`storedPublicKey`). Packet ids travel in the clear, so without that anyone who
+	/// hears a request could race the real reply. Replies over the legacy admin channel are not
+	/// sealed and are dropped; every supported firmware answers remote admin over PKI.
 	/// Calling this uses up the request it matches.
-	nonisolated static func acceptsAdminResponse(_ packet: MeshPacket, reply: AdminMessage, connectedNodeNum: Int64?) -> Bool {
+	nonisolated static func acceptsAdminResponse(_ packet: MeshPacket, reply: AdminMessage, connectedNodeNum: Int64?, storedPublicKey: Data?) -> Bool {
 		let from = Int64(packet.from)
 		if let connectedNodeNum, from == connectedNodeNum {
-			return madeOnConnectedRadio(packet)
-		}
-		if let connectedNodeNum, Int64(packet.to) != connectedNodeNum {
-			return false
+			guard madeOnConnectedRadio(packet) else { return false }
+		} else {
+			if let connectedNodeNum, Int64(packet.to) != connectedNodeNum {
+				return false
+			}
+			guard sealedByStoredKey(packet, storedPublicKey: storedPublicKey) else { return false }
 		}
 		return consumeAdminRequest(to: from, packetId: packet.decoded.requestID, answeredBy: reply)
 	}
@@ -1526,7 +1543,11 @@ actor MeshPackets {
 			Logger.admin.warning("🕸️ Ignoring an admin message from \(packet.from.toHex(), privacy: .public) that could not be read")
 			return
 		}
-		guard MeshPackets.acceptsAdminResponse(packet, reply: adminMessage, connectedNodeNum: connectedNodeNum) else {
+		// A remote node's reply must be sealed with the key we already hold for it.
+		let packetFromNum = Int64(packet.from)
+		let senderDescriptor = FetchDescriptor<NodeInfoEntity>(predicate: #Predicate { $0.num == packetFromNum })
+		let storedPublicKey = (try? modelContext.fetch(senderDescriptor))?.first?.user?.publicKey
+		guard MeshPackets.acceptsAdminResponse(packet, reply: adminMessage, connectedNodeNum: connectedNodeNum, storedPublicKey: storedPublicKey) else {
 			Logger.admin.warning("🕸️ Ignoring an admin message from \(packet.from.toHex(), privacy: .public) that does not answer a request this app sent")
 			return
 		}

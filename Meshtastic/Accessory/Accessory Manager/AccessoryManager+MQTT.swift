@@ -52,7 +52,7 @@ extension AccessoryManager {
 			let fetchedNodeInfo = try context.fetch(descriptor)
 			if fetchedNodeInfo.count == 1 {
 				// Subscribe to Mqtt Client Proxy if enabled
-				if fetchedNodeInfo[0].mqttConfig != nil && fetchedNodeInfo[0].mqttConfig?.enabled ?? false && fetchedNodeInfo[0].mqttConfig?.proxyToClientEnabled ?? false {
+				if MqttClientProxyManager.usesClientProxy(fetchedNodeInfo[0]) {
 					// Brief delay so CFNetwork callbacks don't fire before the app is fully
 					// initialised — prevents a launch-time SIGABRT in CocoaMQTT's stream parser.
 					try? await Task.sleep(for: .seconds(1))
@@ -97,6 +97,11 @@ extension AccessoryManager {
 	func onMqttMessageReceived(message: CocoaMQTTMessage) {
 		if message.topic.contains("/stat/") {
 			Logger.services.debug("📲 [MQTT] dropping /stat/ message on \(message.topic, privacy: .public)")
+			return
+		}
+
+		guard MqttForwardFilter.isWithinSizeLimit(message.payload.count) else {
+			Logger.services.warning("📲 [MQTT] dropping oversized message (\(message.payload.count, privacy: .public) bytes) on \(message.topic, privacy: .public)")
 			return
 		}
 

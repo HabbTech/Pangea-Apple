@@ -64,6 +64,8 @@ private func fetchNode(_ num: Int64, in container: ModelContainer) throws -> Nod
 struct AdminResponseTrustTests {
 
 	private static let myNum: Int64 = 0x0A11_0001
+	/// The key the remote nodes below are known by, and seal their replies with.
+	private static let remoteKey = Data(repeating: 0x5A, count: 32)
 
 	private func securityResponse(passkey: Data) -> AdminMessage {
 		var admin = AdminMessage()
@@ -85,20 +87,26 @@ struct AdminResponseTrustTests {
 		return admin
 	}
 
-	private func packet(from: Int64, to: Int64 = AdminResponseTrustTests.myNum, requestID: UInt32, message: AdminMessage) throws -> MeshPacket {
+	private func packet(from: Int64, to: Int64 = AdminResponseTrustTests.myNum, requestID: UInt32, message: AdminMessage, sealedWith key: Data? = AdminResponseTrustTests.remoteKey) throws -> MeshPacket {
 		var packet = MeshPacket()
 		packet.from = UInt32(from)
 		packet.to = UInt32(to)
 		packet.decoded.portnum = .adminApp
 		packet.decoded.payload = try message.serializedData()
 		packet.decoded.requestID = requestID
+		// A remote reply arrives the way the radio hands over a PKI packet: marked, with the
+		// sender's key. The connected radio's own replies are made on it and carry neither.
+		if from != Self.myNum, let key {
+			packet.pkiEncrypted = true
+			packet.publicKey = key
+		}
 		return packet
 	}
 
 	@Test func unsolicitedConfigResponseIsNotStored() async throws {
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x0A11_1001
-		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
 
 		await mesh.adminAppPacket(
 			packet: try packet(from: num, requestID: 0x0A11_1001, message: securityResponse(passkey: Data([0x78]))),
@@ -126,7 +134,7 @@ struct AdminResponseTrustTests {
 	@Test func responseToOurRequestIsStored() async throws {
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x0A11_1003
-		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
 		let requestId: UInt32 = 0x0A11_1003
 		MeshPackets.noteAdminRequestSent(to: num, packetId: requestId, expecting: .deviceMetadata)
 
@@ -145,7 +153,7 @@ struct AdminResponseTrustTests {
 		let (mesh, container) = try freshMesh()
 		let asked: Int64 = 0x0A11_1004
 		let other: Int64 = 0x0A11_1005
-		try seedNode(num: other, longName: "Other", shortName: "OT", in: container)
+		try seedNode(num: other, longName: "Other", shortName: "OT", publicKey: Self.remoteKey, in: container)
 		let requestId: UInt32 = 0x0A11_1004
 		MeshPackets.noteAdminRequestSent(to: asked, packetId: requestId, expecting: .config(.securityConfig))
 
@@ -162,7 +170,7 @@ struct AdminResponseTrustTests {
 	@Test func responseAddressedToAnotherNodeIsNotStored() async throws {
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x0A11_1006
-		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
 		let requestId: UInt32 = 0x0A11_1006
 		MeshPackets.noteAdminRequestSent(to: num, packetId: requestId, expecting: .config(.securityConfig))
 
@@ -178,6 +186,7 @@ struct AdminResponseTrustTests {
 		// The radio answers the app's local admin requests itself; those must keep working.
 		let (mesh, container) = try freshMesh()
 		try seedNode(num: Self.myNum, longName: "Mine", shortName: "MY", in: container)
+		MeshPackets.noteAdminRequestSent(to: Self.myNum, packetId: 0x0A11_1007, expecting: .deviceMetadata)
 
 		await mesh.adminAppPacket(
 			packet: try packet(from: Self.myNum, requestID: 0x0A11_1007, message: metadataResponse(passkey: Data())),
@@ -200,28 +209,139 @@ struct AdminResponseTrustTests {
 		#expect(!MeshPackets.adminRequestWasSent(to: 0x0A11_1009, packetId: 0))
 	}
 
-	@Test func gateTakesConnectedRadioAndRecordedRequestsOnly() {
+	@Test func gateTakesRecordedRequestsOnly() {
 		let remote: Int64 = 0x0A11_100A
 		var reply = MeshPacket()
 		reply.from = UInt32(remote)
 		reply.to = UInt32(Self.myNum)
 		reply.decoded.requestID = 0x0A11_100A
+		reply.pkiEncrypted = true
+		reply.publicKey = Self.remoteKey
 		let metadata = metadataResponse(passkey: Data())
-		#expect(!MeshPackets.acceptsAdminResponse(reply, reply: metadata, connectedNodeNum: Self.myNum))
+		#expect(!MeshPackets.acceptsAdminResponse(reply, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Self.remoteKey))
 		MeshPackets.noteAdminRequestSent(to: remote, packetId: 0x0A11_100A, expecting: .deviceMetadata)
-		#expect(MeshPackets.acceptsAdminResponse(reply, reply: metadata, connectedNodeNum: Self.myNum))
+		#expect(MeshPackets.acceptsAdminResponse(reply, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Self.remoteKey))
 
 		var local = MeshPacket()
 		local.from = UInt32(Self.myNum)
 		local.to = UInt32(Self.myNum)
-		#expect(MeshPackets.acceptsAdminResponse(local, reply: metadata, connectedNodeNum: Self.myNum))
+		local.decoded.requestID = 0x0A11_1012
+		#expect(!MeshPackets.acceptsAdminResponse(local, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: nil))
+		MeshPackets.noteAdminRequestSent(to: Self.myNum, packetId: 0x0A11_1012, expecting: .deviceMetadata)
+		#expect(MeshPackets.acceptsAdminResponse(local, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: nil))
+	}
+
+	@Test func aRemoteReplyMustBeSealedWithTheStoredKey() {
+		// Someone with the channel key hears our request id and races the real reply.
+		let remote: Int64 = 0x0A11_1013
+		let requestId: UInt32 = 0x0A11_1013
+		let metadata = metadataResponse(passkey: Data([0x66]))
+		MeshPackets.noteAdminRequestSent(to: remote, packetId: requestId, expecting: .deviceMetadata)
+		var forged = MeshPacket()
+		forged.from = UInt32(remote)
+		forged.to = UInt32(Self.myNum)
+		forged.decoded.requestID = requestId
+
+		// Sent on the channel, so the radio did not decrypt it with any node's key.
+		#expect(!MeshPackets.acceptsAdminResponse(forged, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Self.remoteKey))
+		// Sealed by someone else's key.
+		forged.pkiEncrypted = true
+		forged.publicKey = Data(repeating: 0xE7, count: 32)
+		#expect(!MeshPackets.acceptsAdminResponse(forged, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Self.remoteKey))
+		// We hold no key for the node, so nothing can be checked.
+		forged.publicKey = Self.remoteKey
+		#expect(!MeshPackets.acceptsAdminResponse(forged, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: nil))
+		#expect(!MeshPackets.acceptsAdminResponse(forged, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Data()))
+		// Off MQTT, where whoever published it set those fields.
+		forged.viaMqtt = true
+		#expect(!MeshPackets.acceptsAdminResponse(forged, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Self.remoteKey))
+
+		// None of those used up the request: the real reply still lands.
+		var real = forged
+		real.viaMqtt = false
+		#expect(MeshPackets.acceptsAdminResponse(real, reply: metadata, connectedNodeNum: Self.myNum, storedPublicKey: Self.remoteKey))
+	}
+
+	@Test func anUnsealedReplyToOurRequestIsNotStored() async throws {
+		let (mesh, container) = try freshMesh()
+		let num: Int64 = 0x0A11_1014
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
+		let requestId: UInt32 = 0x0A11_1014
+		MeshPackets.noteAdminRequestSent(to: num, packetId: requestId, expecting: .config(.securityConfig))
+
+		await mesh.adminAppPacket(
+			packet: try packet(from: num, requestID: requestId, message: securityResponse(passkey: Data([0x66])), sealedWith: nil),
+			connectedNodeNum: Self.myNum
+		)
+		await mesh.adminAppPacket(
+			packet: try packet(from: num, requestID: requestId, message: securityResponse(passkey: Data([0x67])), sealedWith: Data(repeating: 0xE7, count: 32)),
+			connectedNodeNum: Self.myNum
+		)
+
+		var node = try #require(try fetchNode(num, in: container))
+		#expect(node.securityConfig == nil)
+		#expect(node.sessionPasskey == nil)
+		#expect(!node.hasBeenAdministered)
+
+		// The real reply, sealed with the node's key, is still taken.
+		await mesh.adminAppPacket(
+			packet: try packet(from: num, requestID: requestId, message: securityResponse(passkey: Data([0xAB]))),
+			connectedNodeNum: Self.myNum
+		)
+		node = try #require(try fetchNode(num, in: container))
+		#expect(node.securityConfig != nil)
+		#expect(node.sessionPasskey == Data([0xAB]))
+	}
+
+	@Test func aReplyFromANodeWithNoStoredKeyIsNotStored() async throws {
+		let (mesh, container) = try freshMesh()
+		let num: Int64 = 0x0A11_1015
+		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		let requestId: UInt32 = 0x0A11_1015
+		MeshPackets.noteAdminRequestSent(to: num, packetId: requestId, expecting: .deviceMetadata)
+
+		await mesh.adminAppPacket(
+			packet: try packet(from: num, requestID: requestId, message: metadataResponse(passkey: Data([0x66]))),
+			connectedNodeNum: Self.myNum
+		)
+
+		let node = try #require(try fetchNode(num, in: container))
+		#expect(node.metadata == nil)
+		#expect(node.sessionPasskey == nil)
+	}
+
+	@Test func ourNumberWithNoRecordedRequestIsNotTaken() async throws {
+		// A packet off the mesh carrying our radio's number, on firmware that leaves the
+		// transport unset, so it looks made on the radio. It answers nothing the app asked.
+		let (mesh, container) = try freshMesh()
+		try seedNode(num: Self.myNum, longName: "Mine", shortName: "MY", in: container)
+
+		await mesh.adminAppPacket(
+			packet: try packet(from: Self.myNum, requestID: 0x0A11_1016, message: securityResponse(passkey: Data([0x66]))),
+			connectedNodeNum: Self.myNum
+		)
+
+		#expect(try fetchNode(Self.myNum, in: container)?.securityConfig == nil)
+	}
+
+	@Test func localConfigDownloadIsNotGated() async throws {
+		// want_config arrives as FromRadio.config frames, not admin messages, and needs no request.
+		let (mesh, container) = try freshMesh()
+		try seedNode(num: Self.myNum, longName: "Mine", shortName: "MY", in: container)
+		var config = Config()
+		config.lora = Config.LoRaConfig()
+		config.lora.hopLimit = 4
+
+		await mesh.localConfig(config: config, nodeNum: Self.myNum, nodeLongName: "Mine")
+
+		#expect(try fetchNode(Self.myNum, in: container)?.loRaConfig?.hopLimit == 4)
 	}
 
 	@Test func aRequestIsAnsweredOnce() async throws {
 		// Someone who heard our request id sends their own "reply" after the real one.
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x0A11_100B
-		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
 		let requestId: UInt32 = 0x0A11_100B
 		MeshPackets.noteAdminRequestSent(to: num, packetId: requestId, expecting: .deviceMetadata)
 
@@ -242,17 +362,19 @@ struct AdminResponseTrustTests {
 	}
 
 	@Test func ourNumberHeardOverTheAirIsNotOurRadio() {
+		// Even with the id of a request the app did send the radio.
+		MeshPackets.noteAdminRequestSent(to: Self.myNum, packetId: 0x0A11_1017, expecting: .deviceMetadata)
 		var overLoRa = MeshPacket()
 		overLoRa.from = UInt32(Self.myNum)
 		overLoRa.to = UInt32(Self.myNum)
+		overLoRa.decoded.requestID = 0x0A11_1017
 		overLoRa.transportMechanism = .transportLora
-		#expect(!MeshPackets.acceptsAdminResponse(overLoRa, reply: metadataResponse(passkey: Data()), connectedNodeNum: Self.myNum))
+		#expect(!MeshPackets.acceptsAdminResponse(overLoRa, reply: metadataResponse(passkey: Data()), connectedNodeNum: Self.myNum, storedPublicKey: nil))
 
-		var overMqtt = MeshPacket()
-		overMqtt.from = UInt32(Self.myNum)
-		overMqtt.to = UInt32(Self.myNum)
+		var overMqtt = overLoRa
+		overMqtt.transportMechanism = .transportInternal
 		overMqtt.viaMqtt = true
-		#expect(!MeshPackets.acceptsAdminResponse(overMqtt, reply: metadataResponse(passkey: Data()), connectedNodeNum: Self.myNum))
+		#expect(!MeshPackets.acceptsAdminResponse(overMqtt, reply: metadataResponse(passkey: Data()), connectedNodeNum: Self.myNum, storedPublicKey: nil))
 	}
 
 	/// A manager whose sends are recorded the way the app records them.
@@ -286,7 +408,7 @@ struct AdminResponseTrustTests {
 		return admin
 	}
 
-	@Test func requestsToTheConnectedRadioAreNotRecorded() throws {
+	@Test func requestsToTheConnectedRadioAreRecorded() throws {
 		let manager = recordingManager()
 		let remote: Int64 = 0x0A11_100C
 
@@ -300,7 +422,7 @@ struct AdminResponseTrustTests {
 		reboot.rebootSeconds = 5
 
 		manager.noteSentAdminRequest(try adminSend(to: Self.myNum, id: 0x0A11_100C, getLora))
-		#expect(!MeshPackets.adminRequestWasSent(to: Self.myNum, packetId: 0x0A11_100C))
+		#expect(MeshPackets.adminRequestWasSent(to: Self.myNum, packetId: 0x0A11_100C))
 		manager.noteSentAdminRequest(try adminSend(to: remote, id: 0x0A11_100D, getLora))
 		#expect(MeshPackets.adminRequestWasSent(to: remote, packetId: 0x0A11_100D))
 		// A set or reboot only gets a routing ack, so it leaves no record open.
@@ -317,7 +439,7 @@ struct AdminResponseTrustTests {
 		// Someone hears the id of a remote settings save and answers it with their admin key.
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x0A11_1011
-		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
 		let context = ModelContext(container)
 		let seeded = try #require(try context.fetch(FetchDescriptor<NodeInfoEntity>(predicate: #Predicate { $0.num == num })).first)
 		seeded.sessionPasskey = Data([0x5E, 0x55])
@@ -344,7 +466,7 @@ struct AdminResponseTrustTests {
 	@Test func aReplyOfTheWrongKindIsDroppedAndLeavesTheRequestOpen() async throws {
 		let (mesh, container) = try freshMesh()
 		let num: Int64 = 0x0A11_1012
-		try seedNode(num: num, longName: "Remote", shortName: "RM", in: container)
+		try seedNode(num: num, longName: "Remote", shortName: "RM", publicKey: Self.remoteKey, in: container)
 		let manager = recordingManager()
 		var getLora = AdminMessage()
 		getLora.getConfigRequest = .loraConfig
